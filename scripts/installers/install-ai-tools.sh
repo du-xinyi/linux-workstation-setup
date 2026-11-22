@@ -56,14 +56,14 @@ readonly OPENCODE_BIN="${OPENCODE_BIN:-$HOME/.opencode/bin/opencode}"
 # Codex 模型配置，可通过同名环境变量覆盖
 
 # 主模型
-readonly CODEX_MODEL="${CODEX_MODEL:-gpt-6.1-sol}"
+readonly CODEX_MODEL="${CODEX_MODEL:-gpt-6.2-sol}"
 # 推理强度
 readonly CODEX_REASONING="${CODEX_REASONING:-high}"
 # 服务等级：default 或 fast
 readonly CODEX_SERVICE_TIER="${CODEX_SERVICE_TIER:-default}"
 
 # 子 Agent 模型与推理强度
-readonly CODEX_SUBAGENT_MODEL="${CODEX_SUBAGENT_MODEL:-gpt-6.1-sol}"
+readonly CODEX_SUBAGENT_MODEL="${CODEX_SUBAGENT_MODEL:-gpt-6.2-sol}"
 readonly CODEX_SUBAGENT_REASONING="${CODEX_SUBAGENT_REASONING:-medium}"
 
 # 记忆提取与合并模型
