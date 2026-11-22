@@ -144,8 +144,40 @@ EOF
     printf '  wrote      %s (%s %s)\n' "$DOCKER_SOURCES" "$ID" "$codename"
 }
 
-# 合并更新 daemon.json：仅管理日志与镜像加速键，保留其他已有配置；
-# 通过 dockerd --validate 校验后再替换，内容未变化时不重启服务。
+# 合并 daemon.json 内容：参数依次为源文件、输出文件、单个日志大小、日志文件数、
+# 空格分隔的镜像加速地址。只管理 log-driver、log-opts 与 registry-mirrors，保留其他键；
+# 镜像加速地址为空时保留已有的 registry-mirrors。源文件为空视为 {}。
+merge_daemon_json() {
+    /usr/bin/python3 - "$@" <<'PY'
+import json
+import sys
+
+src, dst, max_size, max_file, mirrors = sys.argv[1:6]
+with open(src, encoding="utf-8") as f:
+    text = f.read().strip()
+try:
+    config = json.loads(text) if text else {}
+except json.JSONDecodeError as error:
+    sys.exit(f"daemon.json is not valid JSON: {error}")
+if not isinstance(config, dict):
+    sys.exit("daemon.json must contain a JSON object")
+log_opts = config.get("log-opts", {})
+if not isinstance(log_opts, dict):
+    sys.exit("daemon.json log-opts must be a JSON object")
+
+config["log-driver"] = "json-file"
+config["log-opts"] = {**log_opts, "max-size": max_size, "max-file": max_file}
+if mirrors.split():
+    config["registry-mirrors"] = mirrors.split()
+
+with open(dst, "w", encoding="utf-8") as f:
+    json.dump(config, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+PY
+}
+
+# 更新 /etc/docker/daemon.json：通过 dockerd --validate 校验后再替换，
+# 内容未变化时不重启服务。
 configure_daemon() (
     tmpdir="$(mktemp -d)"
     trap 'rm -rf -- "$tmpdir"' EXIT
@@ -156,26 +188,8 @@ configure_daemon() (
         printf '{}\n' >"$tmpdir/current.json"
     fi
 
-    /usr/bin/python3 - "$tmpdir/current.json" "$tmpdir/daemon.json" \
-        "$DOCKER_LOG_MAX_SIZE" "$DOCKER_LOG_MAX_FILE" "$DOCKER_REGISTRY_MIRRORS" <<'PY'
-import json
-import sys
-
-src, dst, max_size, max_file, mirrors = sys.argv[1:6]
-text = open(src, encoding="utf-8").read().strip()
-config = json.loads(text) if text else {}
-if not isinstance(config, dict):
-    sys.exit("daemon.json must contain a JSON object")
-
-config["log-driver"] = "json-file"
-config["log-opts"] = {**config.get("log-opts", {}), "max-size": max_size, "max-file": max_file}
-if mirrors.split():
-    config["registry-mirrors"] = mirrors.split()
-
-with open(dst, "w", encoding="utf-8") as f:
-    json.dump(config, f, ensure_ascii=False, indent=2)
-    f.write("\n")
-PY
+    merge_daemon_json "$tmpdir/current.json" "$tmpdir/daemon.json" \
+        "$DOCKER_LOG_MAX_SIZE" "$DOCKER_LOG_MAX_FILE" "$DOCKER_REGISTRY_MIRRORS"
 
     if cmp -s "$tmpdir/current.json" "$tmpdir/daemon.json"; then
         echo "  $DOCKER_DAEMON_JSON is already up to date."
@@ -188,6 +202,11 @@ PY
     printf '  wrote      %s\n' "$DOCKER_DAEMON_JSON"
     sudo systemctl restart docker
 )
+
+# 被 source 时只提供函数定义，供 tests/ 调用，不执行安装流程。
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    return 0
+fi
 
 echo "======================================"
 echo " Docker Engine Installer (Tsinghua TUNA docker-ce mirror)"

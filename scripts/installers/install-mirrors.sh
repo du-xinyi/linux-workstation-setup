@@ -146,6 +146,11 @@ EOF
     fi
 }
 
+# 被 source 时只提供函数定义，供 tests/ 调用，不执行换源流程。
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    return 0
+fi
+
 echo "======================================"
 echo " Tsinghua TUNA Mirror Installer (apt / pip / uv / conda)"
 echo "======================================"

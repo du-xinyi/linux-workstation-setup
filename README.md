@@ -34,7 +34,7 @@
 │       ├── runtime.sh             # 进度输出与运行环境检查
 │       ├── apt.sh                 # APT 包索引更新
 │       └── shell.sh               # Shell 名称与配置文件选择
-├── tests/                         # Codex 配置更新回归测试
+├── tests/                         # Codex 配置、APT 换源与 daemon.json 合并的回归测试
 └── vendor/                        # 本地上游安装器目录
     ├── README.md
     └── download-installers.sh     # 下载上游安装器
@@ -445,5 +445,6 @@ CODEX_APPROVAL=on-request CODEX_SANDBOX=workspace-write ./setup.sh ai-tools
   索引、说明），表中顺序即 `all` 模式的安装顺序；帮助、`list`、别名解析、`--skip` 与命令分派
   均由该表生成。新增组件时只需在表中加一行，并更新本文件的目录说明。
 - 别名既可用于 `--skip`，也可直接作为组件名运行（如 `./setup.sh c++`、`./setup.sh hf`）。
-- 修改 Codex 配置逻辑后运行 `python3 -m unittest discover -s tests`；GitHub Actions
+- 修改 Codex 配置、APT 换源规则或 daemon.json 合并逻辑后运行 `python3 -m unittest discover -s tests`；
+  `install-ai-tools.sh`、`install-mirrors.sh`、`install-docker.sh` 被 source 时只定义函数、不执行安装，供测试调用；GitHub Actions
   （`.github/workflows/ci.yml`）会执行 Bash 语法检查、ShellCheck（error 级别）、单元测试和入口冒烟测试。
