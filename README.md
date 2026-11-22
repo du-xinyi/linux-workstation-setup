@@ -398,15 +398,20 @@ ai-tools 脚本还会把 Codex 的基础配置写入 `${CODEX_HOME:-~/.codex}/co
 | 配置项 | 默认值 | 环境变量 |
 |---|---|---|
 | `model` | `gpt-6.2-sol` | `CODEX_MODEL` |
-| `model_reasoning_effort` | `high` | `CODEX_REASONING` |
-| `service_tier` | `default` | `CODEX_SERVICE_TIER`（`default` / `fast`） |
+| `model_reasoning_effort` | `high` | `CODEX_REASONING`（`low` / `medium` / `high` / `xhigh` / `max` / `ultra`） |
+| `service_tier` | `default` | `CODEX_SERVICE_TIER`（`default` / `priority` / `flex`；`fast` 为兼容旧写法） |
 | `approval_policy` | `never` | `CODEX_APPROVAL`（`on-request` / `never`） |
 | `sandbox_mode` | `danger-full-access` | `CODEX_SANDBOX`（`read-only` / `workspace-write` / `danger-full-access`） |
 | `[sandbox_workspace_write].network_access` | `true` | `CODEX_NETWORK`（`enabled` / `disabled`） |
 | `[features].multi_agent` | `true` | `CODEX_MULTI_AGENT`（`enabled` / `disabled`） |
 | `[features].memories` | `true` | `CODEX_MEMORIES`（`enabled` / `disabled`） |
-| `[memories].extract_model` | `gpt-6-luna` | `CODEX_EXTRACT_MODEL` |
-| `[memories].consolidation_model` | `gpt-6.1-terra` | `CODEX_CONSOLIDATION_MODEL` |
+| `[memories].extract_model` | 不写入（Codex 内置 `gpt-6-luna`） | `CODEX_EXTRACT_MODEL` |
+| `[memories].consolidation_model` | 不写入（Codex 内置 `gpt-6.1-terra`） | `CODEX_CONSOLIDATION_MODEL` |
+
+以上默认值按 Codex 0.171.0 核对：`gpt-6.2-sol` 是模型目录中的首选模型，`gpt-6.2-astra` 能力最强，
+可在复杂任务中切换；各模型支持 `low` 至 `max` 的推理强度，`gpt-6-luna` 以外的模型还支持 `ultra`，
+已无模型支持 `none` 与 `minimal`。记忆模型默认不写入配置，Codex 使用内置默认值并随版本升级自动更新；
+设置对应环境变量时才写入，未设置时也不会改动 `[memories]` 中已有的值。
 
 **默认不启用沙箱，也不请求命令审批**：Codex 可以不经确认执行任意命令、读写任意文件，
 仅适合在可信的个人工作站上使用。需要隔离时建议改用：
@@ -421,7 +426,8 @@ CODEX_APPROVAL=on-request CODEX_SANDBOX=workspace-write ./setup.sh ai-tools
 `tomllib` 校验后才替换原文件，原文件备份为 `config.toml.bak`；其它注释、配置键与表段保持不变。
 
 脚本同时写入 Codex 的 `[agents]` 全局子代理配置：默认启用子代理，单个会话最多并发 6 个，
-子代理默认使用 `gpt-6.2-sol` 和 `medium` 推理强度，并保留代理被中断时的上下文消息。
+子代理默认使用 `gpt-6.2-sol` 和 `medium` 推理强度（不设置时 Codex 会沿用主代理的模型与推理强度），
+并保留代理被中断时的上下文消息。
 可通过 `CODEX_AGENTS_ENABLED`、`CODEX_AGENTS_MAX_THREADS`、`CODEX_SUBAGENT_MODEL`、
 `CODEX_SUBAGENT_REASONING`、`CODEX_AGENTS_INTERRUPT_MESSAGE` 覆盖；两个开关接受 `enabled` 或
 `disabled`，并发数必须为正整数。已有 `[agents]` 表会原位更新，其它配置和自定义代理不会被覆盖；

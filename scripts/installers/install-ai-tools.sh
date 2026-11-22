@@ -61,18 +61,19 @@ readonly OPENCODE_BIN="${OPENCODE_BIN:-$HOME/.opencode/bin/opencode}"
 
 # 主模型
 readonly CODEX_MODEL="${CODEX_MODEL:-gpt-6.2-sol}"
-# 推理强度
+# 推理强度：low、medium、high、xhigh、max 或 ultra（gpt-6-luna 不支持 ultra）
 readonly CODEX_REASONING="${CODEX_REASONING:-high}"
-# 服务等级：default 或 fast
+# 服务等级：default、priority 或 flex；fast 为 Codex 兼容的旧写法
 readonly CODEX_SERVICE_TIER="${CODEX_SERVICE_TIER:-default}"
 
 # 子 Agent 模型与推理强度
 readonly CODEX_SUBAGENT_MODEL="${CODEX_SUBAGENT_MODEL:-gpt-6.2-sol}"
 readonly CODEX_SUBAGENT_REASONING="${CODEX_SUBAGENT_REASONING:-medium}"
 
-# 记忆提取与合并模型
-readonly CODEX_EXTRACT_MODEL="${CODEX_EXTRACT_MODEL:-gpt-6-luna}"
-readonly CODEX_CONSOLIDATION_MODEL="${CODEX_CONSOLIDATION_MODEL:-gpt-6.1-terra}"
+# 记忆提取与合并模型；默认留空，不写入配置，由 Codex 使用内置默认值
+# （0.171.0 为 gpt-6-luna 与 gpt-6.1-terra），升级后自动跟随新的默认模型
+readonly CODEX_EXTRACT_MODEL="${CODEX_EXTRACT_MODEL:-}"
+readonly CODEX_CONSOLIDATION_MODEL="${CODEX_CONSOLIDATION_MODEL:-}"
 
 # Codex 权限与功能配置，可通过同名环境变量覆盖
 
@@ -338,7 +339,8 @@ require_choice() {
 # 校验环境变量并更新用户配置；配置位置遵循 CODEX_HOME。
 configure_codex_base() {
     local codex_cfg="${CODEX_HOME:-$HOME/.codex}/config.toml"
-    local reasoning_levels="none minimal low medium high xhigh max ultra"
+    # 当前模型目录支持的推理强度；none、minimal 已无模型支持
+    local reasoning_levels="low medium high xhigh max ultra"
     local config_dir
     local staging
     local original_exists=0
@@ -351,6 +353,8 @@ configure_codex_base() {
     local agents_interrupt_value
     local top_level_keys=(model model_reasoning_effort service_tier approval_policy sandbox_mode)
     local codex_missing=()
+    local memory_rules=()
+    local synced
 
     parse_toggle multi_agent_value CODEX_MULTI_AGENT "$CODEX_MULTI_AGENT"
     parse_toggle memories_value CODEX_MEMORIES "$CODEX_MEMORIES"
@@ -361,7 +365,7 @@ configure_codex_base() {
     require_choice CODEX_APPROVAL "$CODEX_APPROVAL" "on-request never"
     require_choice CODEX_REASONING "$CODEX_REASONING" "$reasoning_levels"
     require_choice CODEX_SUBAGENT_REASONING "$CODEX_SUBAGENT_REASONING" "$reasoning_levels"
-    require_choice CODEX_SERVICE_TIER "$CODEX_SERVICE_TIER" "default fast"
+    require_choice CODEX_SERVICE_TIER "$CODEX_SERVICE_TIER" "default priority flex fast"
 
     if [[ ! "$CODEX_AGENTS_MAX_THREADS" =~ ^[1-9][0-9]*$ ]]; then
         echo "Invalid CODEX_AGENTS_MAX_THREADS: $CODEX_AGENTS_MAX_THREADS (expected a positive integer)" >&2
@@ -371,8 +375,16 @@ configure_codex_base() {
     # 以下值会嵌入双引号 TOML 字符串
     validate_codex_config_value model "$CODEX_MODEL"
     validate_codex_config_value default_subagent_model "$CODEX_SUBAGENT_MODEL"
-    validate_codex_config_value extract_model "$CODEX_EXTRACT_MODEL"
-    validate_codex_config_value consolidation_model "$CODEX_CONSOLIDATION_MODEL"
+
+    # 记忆模型仅在显式设置时写入；未设置时既不创建 [memories] 表，也不改动已有值
+    if [ -n "$CODEX_EXTRACT_MODEL" ]; then
+        validate_codex_config_value extract_model "$CODEX_EXTRACT_MODEL"
+        memory_rules+=("set:extract_model=\"$CODEX_EXTRACT_MODEL\"")
+    fi
+    if [ -n "$CODEX_CONSOLIDATION_MODEL" ]; then
+        validate_codex_config_value consolidation_model "$CODEX_CONSOLIDATION_MODEL"
+        memory_rules+=("set:consolidation_model=\"$CODEX_CONSOLIDATION_MODEL\"")
+    fi
 
     config_dir="$(dirname "$codex_cfg")"
     mkdir -p "$config_dir"
@@ -418,9 +430,7 @@ configure_codex_base() {
             "set:default_subagent_reasoning_effort=\"$CODEX_SUBAGENT_REASONING\"" \
             "set:interrupt_message=$agents_interrupt_value" \
             "alias:max_threads=max_concurrent_threads_per_session" ||
-        ! toml_apply "$staging" memories \
-            "set:extract_model=\"$CODEX_EXTRACT_MODEL\"" \
-            "set:consolidation_model=\"$CODEX_CONSOLIDATION_MODEL\""; then
+        ! { [ "${#memory_rules[@]}" -eq 0 ] || toml_apply "$staging" memories "${memory_rules[@]}"; }; then
         echo "Failed to update Codex config; original kept: $codex_cfg" >&2
         rm -f -- "$staging"
         return 1
@@ -439,11 +449,15 @@ configure_codex_base() {
     fi
     mv -f -- "$staging" "$codex_cfg"
 
+    synced="features and agents"
+    if [ "${#memory_rules[@]}" -gt 0 ]; then
+        synced="features, agents and memories"
+    fi
     if [ "${#codex_missing[@]}" -gt 0 ]; then
         names=" ${codex_missing[*]}"
-        echo "Codex config -> $codex_cfg (added top-level:$names; agents and memories synchronized)"
+        echo "Codex config -> $codex_cfg (added top-level:$names; $synced synchronized)"
     else
-        echo "Codex config -> $codex_cfg (base, agents and memories synchronized)"
+        echo "Codex config -> $codex_cfg (base, $synced synchronized)"
     fi
 }
 

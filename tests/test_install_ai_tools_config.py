@@ -68,9 +68,67 @@ class CodexConfigTest(unittest.TestCase):
             subprocess.run(command, env=env, capture_output=True, text=True, check=True)
             self.assertEqual(config.read_text(encoding="utf-8"), updated)
 
+    def _run(self, original: str, **overrides: str) -> tuple[subprocess.CompletedProcess[str], str]:
+        """以默认配置叠加 overrides 运行一次，返回进程结果与更新后的配置文本。"""
+        with tempfile.TemporaryDirectory(prefix="ai-tools-config-test-") as directory:
+            config = Path(directory) / "config.toml"
+            config.write_text(original, encoding="utf-8")
+            env = {**os.environ, **CONFIG_ENV, **overrides, "CODEX_HOME": directory}
+            command = ["bash", "-c", 'source "$1"; configure_codex_base', "test", str(INSTALLER)]
+            result = subprocess.run(command, env=env, capture_output=True, text=True)
+            return result, config.read_text(encoding="utf-8")
+
     def test_empty_config(self) -> None:
         """空配置仍能生成有效且可重复更新的 TOML。"""
         self._check_config("")
+
+    def test_memory_models_unset(self) -> None:
+        """未设置记忆模型时不创建 [memories] 表，已有的记忆配置保持不变。"""
+        unset = {"CODEX_EXTRACT_MODEL": "", "CODEX_CONSOLIDATION_MODEL": ""}
+        result, updated = self._run("", **unset)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("memories", tomllib.loads(updated))
+        self.assertIn("features and agents synchronized", result.stdout)
+
+        original = '[memories]\nextract_model = "custom-extract"\nmax_rollout_age_days = 15\n'
+        result, updated = self._run(original, **unset)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            tomllib.loads(updated)["memories"],
+            {"extract_model": "custom-extract", "max_rollout_age_days": 15},
+        )
+
+    def test_memory_model_partial(self) -> None:
+        """只设置一个记忆模型时只写入该键。"""
+        result, updated = self._run("", CODEX_EXTRACT_MODEL="", CODEX_CONSOLIDATION_MODEL="only-consolidation")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(tomllib.loads(updated)["memories"], {"consolidation_model": "only-consolidation"})
+
+    def test_service_tier_choices(self) -> None:
+        """服务等级接受 default/priority/flex 与旧写法 fast，拒绝其他值。"""
+        for tier in ("default", "priority", "flex", "fast"):
+            with self.subTest(tier=tier):
+                result, updated = self._run("", CODEX_SERVICE_TIER=tier)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(tomllib.loads(updated)["service_tier"], tier)
+        result, updated = self._run("", CODEX_SERVICE_TIER="turbo")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid CODEX_SERVICE_TIER", result.stderr)
+        self.assertEqual(updated, "")
+
+    def test_reasoning_choices(self) -> None:
+        """推理强度拒绝已无模型支持的 none 与 minimal，接受 low 至 ultra。"""
+        for name in ("CODEX_REASONING", "CODEX_SUBAGENT_REASONING"):
+            for effort in ("none", "minimal"):
+                with self.subTest(name=name, effort=effort):
+                    result, updated = self._run("", **{name: effort})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"Invalid {name}", result.stderr)
+                    self.assertEqual(updated, "")
+        for effort in ("low", "medium", "high", "xhigh", "max", "ultra"):
+            with self.subTest(effort=effort):
+                result, _ = self._run("", CODEX_REASONING=effort)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_key_spellings(self) -> None:
         """三种键名写法和并发数旧别名均能原位更新。"""
