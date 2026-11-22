@@ -13,6 +13,7 @@
 │   ├── installers/               # 各组件安装入口
 │   │   ├── install-ai-tools.sh
 │   │   ├── install-cpp.sh
+│   │   ├── install-docker.sh
 │   │   ├── install-extras.sh
 │   │   ├── install-fcitx5-rime.sh
 │   │   ├── install-fonts.sh
@@ -85,6 +86,7 @@
 ./setup.sh ruby
 ./setup.sh rust
 ./setup.sh cpp
+./setup.sh docker
 ./setup.sh python
 ./setup.sh python-tools
 ./setup.sh hugging-face
@@ -102,7 +104,7 @@ Rime 自身的 Shift 中英文切换设置不变；输入法分组与其他行�
 
 统一入口会将组件名之后的参数原样传递给对应安装器。运行
 `./setup.sh help` 可查看完整帮助。不指定组件时会按开发环境优先的顺序安装全部组件：
-Mirrors、Git、Fonts、Zsh、Node.js/npm、AI Tools、Rust、Ruby、C/C++、Python、Python Tools（Miniconda/uv）、Hugging Face、Simulators、Extras、Fcitx 5 Rime。Mirrors
+Mirrors、Git、Fonts、Zsh、Node.js/npm、AI Tools、Rust、Ruby、C/C++、Docker、Python、Python Tools（Miniconda/uv）、Hugging Face、Simulators、Extras、Fcitx 5 Rime。Mirrors
 排在最前，使后续组件的包下载直接走国内镜像；由于 Zsh 脚本会生成 `~/.zshrc`，它会在
 Node.js、Rust、Ruby、C/C++ 和 Python Tools 之前运行，避免后续写入的 Shell 配置被覆盖。Rust 会在
 Ruby 之前安装，Ruby 构建时会优先加载 rustup 管理的 Cargo 环境。`all` 模式会先统一运行一次
@@ -312,6 +314,31 @@ dpkg 架构名，支持 `amd64`/`arm64`/`armhf`/`riscv64`）。例如仅装 arm6
 
 ```bash
 CPP_TARGETS="amd64 arm64" ./setup.sh cpp
+```
+
+Docker 脚本通过清华 TUNA 的 `docker-ce` 镜像源安装 Docker Engine，可运行 `./setup.sh docker`
+或 `./scripts/installers/install-docker.sh`；`all` 模式在 C/C++ 之后运行，可用 `--skip docker` 跳过。
+
+- **冲突包**：按 Docker 官方文档卸载已安装的 `docker.io`、`docker-doc`、`docker-compose`、
+  `docker-compose-v2`、`podman-docker`、`containerd`、`runc`。使用 `apt-get remove`，
+  `/var/lib/docker` 中已有的镜像、容器和卷会保留。
+- **APT 源**：从镜像站下载签名密钥，核对 Docker 官方指纹
+  `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` 后写入 `/etc/apt/keyrings/docker.asc`，
+  并以 deb822 格式写入 `/etc/apt/sources.list.d/docker.sources`（Ubuntu 衍生版使用 `UBUNTU_CODENAME`）。
+- **软件包**：`docker-ce`、`docker-ce-cli`、`containerd.io`、`docker-buildx-plugin`、
+  `docker-compose-plugin`，安装后启用并启动 `docker` 与 `containerd` 服务。
+- **daemon.json**：合并更新 `/etc/docker/daemon.json`，只管理 `log-driver`、`log-opts` 与
+  `registry-mirrors`，保留其他已有配置；新配置经 `dockerd --validate` 校验后才替换，内容变化时重启服务。
+  默认启用 json-file 日志轮转（`DOCKER_LOG_MAX_SIZE=10m`、`DOCKER_LOG_MAX_FILE=3`）。
+- **docker 组**：默认将当前用户加入 `docker` 组，重新登录或运行 `newgrp docker` 后无需 sudo。
+  docker 组成员等同 root 权限；设 `DOCKER_ADD_USER=0` 可跳过。
+- **镜像加速**：Docker Hub 拉取默认不配置加速地址；需要时用空格分隔的 `DOCKER_REGISTRY_MIRRORS`
+  指定，已有的 `registry-mirrors` 在未设置该变量时保持不变。
+
+```bash
+./setup.sh docker
+# 配置镜像加速并跳过 docker 组
+DOCKER_REGISTRY_MIRRORS="https://mirror.example.com" DOCKER_ADD_USER=0 ./setup.sh docker
 ```
 
 Python 脚本通过 APT 安装系统 Python 与常用开发包，可运行 `./setup.sh python` 或

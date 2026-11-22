@@ -23,6 +23,7 @@ readonly COMPONENT_TABLE=(
     "rust|install-rust.sh||0|Install Rust using the official rustup installer"
     "ruby|install-ruby.sh||1|Install Ruby using rbenv and ruby-build"
     "cpp|install-cpp.sh|cxx c++|1|Install C/C++ toolchains, cross compilers, and common libraries"
+    "docker|install-docker.sh||1|Install Docker Engine, Buildx, and Compose from the TUNA docker-ce mirror"
     "python|install-python.sh||1|Install system Python tools and common libraries using apt"
     "python-tools|install-python-tools.sh|miniconda conda|0|Install Miniconda and uv"
     "hugging-face|install-hugging-face.sh|huggingface hf|0|Install Hugging Face CLI (hf) using uv"
