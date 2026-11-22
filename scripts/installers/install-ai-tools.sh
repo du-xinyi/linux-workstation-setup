@@ -504,6 +504,15 @@ npm install -g --allow-scripts=@ast-grep/cli \
     @openai/codex@latest \
     @ast-grep/cli@latest
 
+# @ast-grep/cli 另提供已弃用的 sg 别名，会遮蔽系统的 /usr/bin/sg（切换用户组）；
+# 仅删除指向 @ast-grep/cli 的链接，每次 npm 重新安装后都需要再次清理。
+ast_grep_sg="$NPM_PREFIX_BIN/sg"
+if [ -L "$ast_grep_sg" ] && [[ "$(readlink "$ast_grep_sg")" == *"/@ast-grep/cli/"* ]]; then
+    rm -f -- "$ast_grep_sg"
+    echo "Removed the ast-grep 'sg' alias; use 'ast-grep' instead."
+fi
+hash -r
+
 print_step 4 "Installing Claude Code"
 install_claude_code
 
@@ -534,7 +543,7 @@ print_step 9 "Checking the environment"
 printf 'Codex:      '; codex --version || true
 printf 'Claude Code: '; "$HOME/.local/bin/claude" --version
 printf 'OpenCode:   '; "$OPENCODE_BIN" --version || true
-printf 'ast-grep:   '; sg --version || true
+printf 'ast-grep:   '; ast-grep --version || true
 printf 'CC Switch:  '; dpkg-query -W -f='${Version}\n' cc-switch
 
 echo

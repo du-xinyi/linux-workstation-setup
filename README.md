@@ -363,8 +363,8 @@ Node.js/npm 脚本会通过 NodeSource 源安装 Node.js 与 npm，并全局安�
 AI 工具由独立的 `ai-tools` 组件安装（依赖 `npm` 组件先装好）。执行顺序为：基础依赖 →
 Codex/ast-grep → Claude Code → OpenCode → MCP → Codex 配置 → CC Switch → 最终验证。
 `@openai/codex@latest` 与 `@ast-grep/cli@latest` 由 npm 全局安装
-（`@ast-grep/cli` 提供 `sg` 命令），OpenCode 由官方安装脚本
-`curl -fsSL https://opencode.ai/install | bash` 安装到 `~/.opencode/bin`，并注册两个 MCP 服务器
+（`@ast-grep/cli` 提供 `ast-grep` 命令；脚本会删除其已弃用的 `sg` 别名，避免遮蔽系统的 `/usr/bin/sg`），OpenCode 由官方安装脚本
+`curl -fsSL https://opencode.ai/v2/install | bash` 安装到 `~/.opencode/bin`，并注册两个 MCP 服务器
 （Context7 / Playwright）。Context7 用远程 `https://mcp.context7.com/mcp`，Playwright 用本地 stdio
 `npx -y @playwright/mcp@latest`，两者均无需鉴权。OpenCode 端通过 `opencode mcp add` 写入
 `opencode.json[c]` 的 `mcp` 段（仅新增缺失项，不覆盖已有配置，并保留 JSONC 注释）；
