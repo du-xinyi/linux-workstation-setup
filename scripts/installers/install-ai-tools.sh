@@ -32,10 +32,14 @@ else
             return 1
         fi
     }
+    # 与 scripts/lib/shell.sh 一致：优先读取账户数据库中的登录 Shell
     select_shell_rc() {
-        case "${SHELL:-/bin/bash}" in
-            */zsh) printf '%s\n' "$HOME/.zshrc" ;;
-            *)     printf '%s\n' "$HOME/.bashrc" ;;
+        local shell_path
+        shell_path="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)" || shell_path=""
+        case "${shell_path:-${SHELL:-}}" in
+            */zsh)  printf '%s\n' "$HOME/.zshrc" ;;
+            */bash) printf '%s\n' "$HOME/.bashrc" ;;
+            *)      printf '%s\n' "$HOME/.profile" ;;
         esac
     }
     print_step() { printf '\n[%s/%s] %s\n' "$1" "$SETUP_STEP_TOTAL" "$2"; }
@@ -72,11 +76,11 @@ readonly CODEX_CONSOLIDATION_MODEL="${CODEX_CONSOLIDATION_MODEL:-gpt-6.1-terra}"
 
 # Codex 权限与功能配置，可通过同名环境变量覆盖
 
-# 命令审批策略：on-request（推荐）或 never
+# 命令审批策略：on-request 或 never；默认 never，需要命令确认时改为 on-request
 readonly CODEX_APPROVAL="${CODEX_APPROVAL:-never}"
 
 # 文件系统沙箱：read-only、workspace-write 或 danger-full-access
-# 保留原脚本的无沙箱、免审批设置；请仅在可信环境中使用。
+# 默认无沙箱、免审批，仅适合可信环境；需要隔离时改为 workspace-write
 readonly CODEX_SANDBOX="${CODEX_SANDBOX:-danger-full-access}"
 
 # workspace-write 模式的网络权限：enabled / disabled

@@ -19,7 +19,7 @@ readonly ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck disable=SC1091
 . "$ROOT_DIR/scripts/lib/common.sh"
 
-readonly SETUP_STEP_TOTAL=6
+readonly SETUP_STEP_TOTAL=7
 readonly ZSH_DIR="${ZSH_DIR:-$HOME/.oh-my-zsh}"
 readonly ZSH_CUSTOM_DIR="${ZSH_CUSTOM:-$ZSH_DIR/custom}"
 readonly ZSHRC="$HOME/.zshrc"
@@ -29,12 +29,9 @@ require_non_root
 require_debian_like
 require_sudo
 
-print_step 1 "Installing Zsh and dependencies"
-if [ "${SKIP_APT_UPDATE:-0}" = "1" ]; then
-    echo "Package indexes already updated by setup.sh; skipping."
-else
-    sudo apt-get update
-fi
+apt_get_update_step 1
+
+print_step 2 "Installing Zsh and dependencies"
 sudo apt-get install -y zsh git
 
 readonly ZSH_BIN="$(command -v zsh)"
@@ -43,7 +40,7 @@ if [ -z "$ZSH_BIN" ] || [ ! -x "$ZSH_BIN" ]; then
     exit 1
 fi
 
-print_step 2 "Installing or updating Oh My Zsh"
+print_step 3 "Installing or updating Oh My Zsh"
 if [ -d "$ZSH_DIR/.git" ]; then
     git -C "$ZSH_DIR" pull --ff-only
 elif [ -e "$ZSH_DIR" ]; then
@@ -53,7 +50,7 @@ else
     git clone --depth 1 https://github.com/ohmyzsh/ohmyzsh.git "$ZSH_DIR"
 fi
 
-print_step 3 "Installing Zsh plugins"
+print_step 4 "Installing Zsh plugins"
 declare -A plugins=(
     [zsh-syntax-highlighting]="https://github.com/zsh-users/zsh-syntax-highlighting.git"
     [conda-zsh-completion]="https://github.com/conda-incubator/conda-zsh-completion.git"
@@ -70,7 +67,7 @@ for plugin in "${!plugins[@]}"; do
     fi
 done
 
-print_step 4 "Writing the Zsh configuration"
+print_step 5 "Writing the Zsh configuration"
 zshrc_tmp="$(mktemp "${ZSHRC}.tmp.XXXXXX")"
 
 # 使用安装时的实际 Oh My Zsh 路径，避免自定义 ZSH_DIR 时配置仍指向默认目录。
@@ -127,7 +124,7 @@ else
     zshrc_tmp=""
 fi
 
-print_step 5 "Setting Zsh as the default shell"
+print_step 6 "Setting Zsh as the default shell"
 if ! grep -Fxq "$ZSH_BIN" /etc/shells; then
     echo "Zsh executable is not listed in /etc/shells: $ZSH_BIN" >&2
     echo "Refusing to change the login shell automatically." >&2
@@ -147,7 +144,7 @@ else
     sudo chsh -s "$ZSH_BIN" "$LOGIN_USER"
 fi
 
-print_step 6 "Verifying the installation"
+print_step 7 "Verifying the installation"
 configured_login_shell="$(getent passwd "$LOGIN_USER" | cut -d: -f7)"
 if [ "$configured_login_shell" != "$ZSH_BIN" ]; then
     echo "Failed to set the default shell to Zsh." >&2

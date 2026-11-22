@@ -2,6 +2,7 @@
 
 # 安装桌面辅助应用并配置状态监控；包含 PPA、Flatpak 和系统内核参数修改。
 # 当前包列表及 PPA 面向 Ubuntu，需在桌面用户身份下运行。
+# 默认写入 udev 规则允许普通用户读取 RAPL 功耗计数，EXTRAS_RAPL_READABLE=0 可跳过。
 
 set -Eeuo pipefail
 
@@ -11,9 +12,13 @@ readonly ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck disable=SC1091
 . "$ROOT_DIR/scripts/lib/common.sh"
 
-readonly SETUP_STEP_TOTAL=10
+readonly SETUP_STEP_TOTAL=11
 # 固定默认版本以便重复安装；可通过环境变量选择其他官方发布版本。
 readonly TABBY_VERSION="${TABBY_VERSION:-1.0.235}"
+# 是否允许普通用户读取 RAPL 能量计数以显示 CPU 功耗（1 开启，0 跳过）；
+# 内核默认仅 root 可读以缓解 PLATYPUS 侧信道；本项目面向单用户工作站，默认开启
+readonly EXTRAS_RAPL_READABLE="${EXTRAS_RAPL_READABLE:-1}"
+readonly RAPL_UDEV_RULE="/etc/udev/rules.d/99-powercap.rules"
 
 # 通过 dpkg 查询 apt 包安装状态，用于安装后的验证
 check_pkg() { dpkg -s "$1" >/dev/null 2>&1 && echo "installed" || echo "MISSING"; }
@@ -44,6 +49,30 @@ config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n")
 PY
     install -Dm644 /usr/share/applications/indicator-sysmonitor.desktop \
         "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/indicator-sysmonitor.desktop"
+}
+
+# 写入 udev 规则使 intel-rapl 能量计数对所有用户可读，并对已存在的设备立即触发。
+configure_rapl_permissions() {
+    local rule='SUBSYSTEM=="powercap", KERNEL=="intel-rapl*", RUN+="/usr/bin/chmod a+r /sys/%p/energy_uj"'
+
+    if [ "$EXTRAS_RAPL_READABLE" != "1" ]; then
+        echo "  EXTRAS_RAPL_READABLE=0; leaving RAPL energy counters root-only."
+        return
+    fi
+    if [ -z "$(compgen -G '/sys/class/powercap/intel-rapl*')" ]; then
+        echo "  No intel-rapl powercap devices found; skipping."
+        return
+    fi
+
+    if sudo test -f "$RAPL_UDEV_RULE" && [ "$(sudo cat "$RAPL_UDEV_RULE")" = "$rule" ]; then
+        echo "  $RAPL_UDEV_RULE is already up to date."
+    else
+        printf '%s\n' "$rule" | sudo tee "$RAPL_UDEV_RULE" >/dev/null
+        sudo chmod 0644 "$RAPL_UDEV_RULE"
+        printf '  wrote      %s\n' "$RAPL_UDEV_RULE"
+    fi
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --subsystem-match=powercap --action=change
 }
 
 # Ubuntu 24.04 仓库没有 hardinfo2，使用上游发布的预编译包。
@@ -136,6 +165,10 @@ echo " Extras Installer"
 echo "======================================"
 
 require_non_root "./scripts/installers/install-extras.sh"
+case "$EXTRAS_RAPL_READABLE" in
+    0|1) ;;
+    *) echo "EXTRAS_RAPL_READABLE must be 0 or 1." >&2; exit 2 ;;
+esac
 require_debian_like
 require_sudo
 
@@ -201,7 +234,10 @@ print_step 9 "Configuring unprivileged user namespaces"
 apply_sysctl kernel.unprivileged_userns_clone 1 /etc/sysctl.d/99-userns.conf
 apply_sysctl kernel.apparmor_restrict_unprivileged_userns 0 /etc/sysctl.d/99-apparmor-userns.conf
 
-print_step 10 "Checking installed extras"
+print_step 10 "Configuring CPU power readings for the status indicator"
+configure_rapl_permissions
+
+print_step 11 "Checking installed extras"
 printf '  %-24s %s\n' "bubblewrap" "$(check_pkg bubblewrap)"
 printf '  %-24s %s\n' "flatpak" "$(check_pkg flatpak)"
 printf '  %-24s %s\n' "curl" "$(check_pkg curl)"

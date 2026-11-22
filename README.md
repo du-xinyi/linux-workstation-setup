@@ -45,8 +45,7 @@
 安装脚本通过 `. "$ROOT_DIR/scripts/lib/common.sh"` 加载公共函数。
 `common.sh` 按顺序加载运行环境、APT 和 Shell 模块；APT 模块依赖运行环境模块的
 `print_step`。公共库不主动修改 Shell 选项或 trap，`SETUP_STEP_TOTAL` 由调用方设置。
-安装入口统一使用 `./setup.sh <组件>`；直接调用时，原 `scripts/install-*.sh` 路径改为
-`scripts/installers/install-*.sh`，组件名和别名保持不变。
+安装入口统一使用 `./setup.sh <组件>`，也可直接运行 `scripts/installers/install-*.sh`。
 
 查看组件：
 
@@ -171,7 +170,7 @@ uv 独立于 Conda 环境，脚本会添加其命令路径，并在安装结束�
 UV_INSTALL_DIR="$HOME/tools/uv" ./setup.sh python-tools -b -p "$HOME/tools/miniconda3"
 ```
 
-Node.js、Rust 和 Python Tools 安装脚本会分别将 npm、Cargo、Conda 和 uv 所需配置
+Node.js、AI Tools、Rust、Ruby、Python Tools、Hugging Face 和 Simulators 安装脚本会将各自的 PATH 与初始化配置
 写入当前用户登录 Shell 的配置文件：Zsh 使用 `~/.zshrc`，Bash 使用 `~/.bashrc`，
 其他 Shell 回退到 `~/.profile`。登录 Shell 从账户数据库（`getent passwd`）读取，
 因此 `./setup.sh all` 中 Zsh 组件执行 `chsh` 后，后续组件会写入 `~/.zshrc`。如需修改默认目录，仍可向官方安装器传入
@@ -218,7 +217,7 @@ Linux `.tar.gz` 和 `.sha256`，校验通过后使用 sudo 安装到 `/opt/mujoc
 传入模型路径时加载指定模型；查看器需要桌面会话。
 安装末尾通过包内 `testspeed` 执行 100 次物理步进验证，不要求显示服务器。
 
-环境配置直接写入 `~/.zshrc` 的 MuJoCo 配置块，重复运行会更新该配置块。
+环境配置写入当前用户登录 Shell 配置文件（Zsh 为 `~/.zshrc`）中的 MuJoCo 配置块，重复运行会更新该配置块。
 配置包含 `/opt/mujoco/bin` 的 `PATH` 和指向 `/opt/mujoco` 的 `MUJOCO_DIR`；
 同时移除旧版 `mujoco/env.sh` 的加载入口。
 原生程序通过自身相对路径加载引擎库。
@@ -226,7 +225,7 @@ Linux `.tar.gz` 和 `.sha256`，校验通过后使用 sudo 安装到 `/opt/mujoc
 ```bash
 ./setup.sh simulators
 # 也可运行 ./setup.sh mujoco 或 ./scripts/installers/install-simulators.sh
-source ~/.zshrc
+source ~/.zshrc  # Bash 登录 Shell 为 ~/.bashrc
 simulate "$MUJOCO_DIR/model/humanoid/humanoid.xml"
 simulate /path/to/model.xml
 
@@ -265,14 +264,26 @@ Extras 脚本安装常用拓展程序：
 
 Extras 会将 `scripts/helpers/system_status.py` 安装到
 `~/.local/lib/indicator-sysmonitor/system_status.py`，并配置 indicator-sysmonitor
-每 3 秒显示一行：`CPU 3% 35°C 35% 25W | GPU 7% 56°C 14% 80W`。
-CPU 组依次为占用率、温度、内存占用率、封装功耗；GPU 组依次为占用率、温度、显存占用率、功耗。
+每 3 秒显示一行：`CPU 6% 33°C 20W · RAM 54% │ GPU 10% 54°C 72W · VRAM 25%`。
+CPU 组依次为占用率、温度、封装功耗，末尾 `RAM` 为内存占用率；GPU 组依次为占用率、温度、功耗，
+末尾 `VRAM` 为显存容量占用率。
 采集使用系统 Python 与 `python3-psutil`，每次只调用一次 `nvidia-smi` 查询 GPU 0。
 需要已安装 NVIDIA 驱动；缺失或不可用的指标显示 `N/A`。CPU 温度支持 Intel
 `coretemp` 与 AMD `k10temp`。
 CPU 功耗根据 [Linux powercap](https://docs.kernel.org/power/powercap/powercap.html)
 中 `package-0` 的 RAPL 能量差计算，复用 CPU 占用率的 0.2 秒采样窗口；
 接口不存在或当前用户无读取权限时显示 `N/A`。GPU 功耗读取 `nvidia-smi` 的 `power.draw`。
+
+较新的内核为缓解 RAPL 功耗侧信道攻击（PLATYPUS，CVE-2020-8694），默认只允许 root 读取
+`energy_uj`，此时 CPU 功耗显示 `N/A`。Extras 默认写入 `/etc/udev/rules.d/99-powercap.rules`，
+使所有用户可读 RAPL 能量计数，立即对现有设备生效并在开机后自动重新应用，状态栏因此默认显示
+CPU 功耗。这会让本机的其他用户和进程也能读取功耗数据，重新引入上述侧信道风险；多用户或共享
+机器上可设置 `EXTRAS_RAPL_READABLE=0` 跳过，此时不修改权限，也不会删除已有规则。
+
+```bash
+# 不放开 RAPL 读取权限
+EXTRAS_RAPL_READABLE=0 ./setup.sh extras
+```
 
 配置写入 `~/.indicator-sysmonitor.json`，
 保留其他传感器，并在 `${XDG_CONFIG_HOME:-~/.config}/autostart/` 创建登录自启项；
@@ -382,16 +393,35 @@ GitHub `releases/latest` 的重定向解析最新正式版，不固定版本号�
 CC Switch 需要 glibc 2.35+ 和 WebKitGTK 4.1（如 Ubuntu 22.04+ / Debian 12+）。
 安装后可从应用菜单启动，或在桌面会话运行 `cc-switch`。
 
-ai-tools 脚本还会把 Codex 的基础配置写入 `~/.codex/config.toml`。建议组合为
-`gpt-5.6-sol`、`high`、`default`、`on-request`、`workspace-write` 和启用网络；模型、推理强度、
-服务等级、审批策略与沙箱模式作为顶层标量写入，网络开关按 Codex 当前格式写入
-`[sandbox_workspace_write].network_access`。脚本会移除旧版误写的顶层 `network_access` 字符串，
-保留其它注释、配置键与表段；各值可用 `CODEX_MODEL` / `CODEX_REASONING` /
-`CODEX_SERVICE_TIER` / `CODEX_APPROVAL` / `CODEX_SANDBOX` / `CODEX_NETWORK` 环境变量覆盖。
-其中 `CODEX_NETWORK` 接受 `enabled` 或 `disabled`，并分别映射为 TOML 布尔值 `true` 或 `false`。
+ai-tools 脚本还会把 Codex 的基础配置写入 `${CODEX_HOME:-~/.codex}/config.toml`，默认值如下：
+
+| 配置项 | 默认值 | 环境变量 |
+|---|---|---|
+| `model` | `gpt-6.2-sol` | `CODEX_MODEL` |
+| `model_reasoning_effort` | `high` | `CODEX_REASONING` |
+| `service_tier` | `default` | `CODEX_SERVICE_TIER`（`default` / `fast`） |
+| `approval_policy` | `never` | `CODEX_APPROVAL`（`on-request` / `never`） |
+| `sandbox_mode` | `danger-full-access` | `CODEX_SANDBOX`（`read-only` / `workspace-write` / `danger-full-access`） |
+| `[sandbox_workspace_write].network_access` | `true` | `CODEX_NETWORK`（`enabled` / `disabled`） |
+| `[features].multi_agent` | `true` | `CODEX_MULTI_AGENT`（`enabled` / `disabled`） |
+| `[features].memories` | `true` | `CODEX_MEMORIES`（`enabled` / `disabled`） |
+| `[memories].extract_model` | `gpt-6-luna` | `CODEX_EXTRACT_MODEL` |
+| `[memories].consolidation_model` | `gpt-6.1-terra` | `CODEX_CONSOLIDATION_MODEL` |
+
+**默认不启用沙箱，也不请求命令审批**：Codex 可以不经确认执行任意命令、读写任意文件，
+仅适合在可信的个人工作站上使用。需要隔离时建议改用：
+
+```bash
+CODEX_APPROVAL=on-request CODEX_SANDBOX=workspace-write ./setup.sh ai-tools
+```
+
+`network_access` 仅在 `workspace-write` 模式下生效，按 Codex 当前格式写入 `[sandbox_workspace_write]`；
+脚本会移除旧版误写的顶层 `network_access`。各开关接受 `enabled` 或 `disabled`，映射为 TOML
+布尔值；字符串值不能包含引号、反斜杠或换行。配置先写入临时文件，系统有 Python 3.11+ 时用
+`tomllib` 校验后才替换原文件，原文件备份为 `config.toml.bak`；其它注释、配置键与表段保持不变。
 
 脚本同时写入 Codex 的 `[agents]` 全局子代理配置：默认启用子代理，单个会话最多并发 6 个，
-子代理默认使用 `gpt-6.1-sol` 和 `medium` 推理强度，并保留代理被中断时的上下文消息。
+子代理默认使用 `gpt-6.2-sol` 和 `medium` 推理强度，并保留代理被中断时的上下文消息。
 可通过 `CODEX_AGENTS_ENABLED`、`CODEX_AGENTS_MAX_THREADS`、`CODEX_SUBAGENT_MODEL`、
 `CODEX_SUBAGENT_REASONING`、`CODEX_AGENTS_INTERRUPT_MESSAGE` 覆盖；两个开关接受 `enabled` 或
 `disabled`，并发数必须为正整数。已有 `[agents]` 表会原位更新，其它配置和自定义代理不会被覆盖；

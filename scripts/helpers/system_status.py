@@ -2,8 +2,8 @@
 """
 为 indicator-sysmonitor 采集并输出 CPU 与 NVIDIA GPU 状态
 
-CPU 组包含占用率、温度、内存占用率和封装功耗，GPU 组包含占用率、温度、
-显存占用率和功耗，缺失指标显示 N/A
+输出格式：CPU 占用率 温度 封装功耗 · RAM 内存占用率 │ GPU 占用率 温度 功耗 · VRAM 显存占用率，
+缺失指标显示 N/A
 使用 psutil 采集系统状态，通过 Linux powercap 和 nvidia-smi 获取功耗
 """
 

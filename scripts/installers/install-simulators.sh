@@ -15,7 +15,8 @@ readonly MUJOCO_VERSION="${MUJOCO_VERSION:-3.15.0}"
 readonly MUJOCO_INSTALL_ROOT="${MUJOCO_INSTALL_ROOT:-/opt/mujoco}"
 readonly INSTALL_DIR="$MUJOCO_INSTALL_ROOT"
 readonly MUJOCO_BIN_DIR="$INSTALL_DIR/bin"
-readonly ZSH_RC="$HOME/.zshrc"
+SHELL_RC="$(select_shell_rc)"
+readonly SHELL_RC
 
 require_non_root "./scripts/installers/install-simulators.sh"
 require_debian_like
@@ -81,13 +82,13 @@ install_mujoco_release
 
 print_step 4 "Configuring native MuJoCo command and development paths"
 
-# 直接更新 Zsh 中的托管配置块，重复安装或更换目录时不累积旧配置。
-configure_zsh() (
+# 更新登录 Shell 配置文件中的托管配置块，重复安装或更换目录时不累积旧配置。
+configure_shell_rc() (
     local begin='# >>> MuJoCo environment >>>'
     local end='# <<< MuJoCo environment <<<'
     local legacy_source tmpfile path_line absolute_path_line quoted_absolute_path_line
     printf -v legacy_source '. %q' "${XDG_CONFIG_HOME:-$HOME/.config}/mujoco/env.sh"
-    touch "$ZSH_RC"
+    touch "$SHELL_RC"
     tmpfile="$(mktemp)"
     trap 'rm -f -- "$tmpfile"' EXIT
     MUJOCO_LEGACY_SOURCE="$legacy_source" awk -v begin="$begin" -v end="$end" '
@@ -95,8 +96,8 @@ configure_zsh() (
         $0 == begin { managed = 1; next }
         $0 == end { managed = 0; next }
         !managed && $0 != legacy { print }
-    ' "$ZSH_RC" > "$tmpfile"
-    # 用户目录保留字面量 $HOME，由 Zsh 启动时展开。
+    ' "$SHELL_RC" > "$tmpfile"
+    # 用户目录保留字面量 $HOME，由 Shell 启动时展开。
     case "$MUJOCO_BIN_DIR" in
         "$HOME/.local/bin")
             path_line='export PATH="$HOME/.local/bin:$PATH"'
@@ -122,9 +123,9 @@ configure_zsh() (
         fi
         echo "$end"
     } >> "$tmpfile"
-    cat "$tmpfile" > "$ZSH_RC"
+    cat "$tmpfile" > "$SHELL_RC"
 )
-configure_zsh
+configure_shell_rc
 
 print_step 5 "Checking native physics simulation"
 # testspeed 新版使用命名选项，旧版使用位置参数；均不需要图形上下文。
@@ -145,5 +146,5 @@ echo "MuJoCo $MUJOCO_VERSION: native physics simulation OK"
 echo
 echo "MuJoCo installation: $INSTALL_DIR"
 echo "Native viewer: $MUJOCO_BIN_DIR/simulate (requires a desktop session)"
-echo "Apply environment with: source $ZSH_RC"
+echo "Apply environment with: source $SHELL_RC"
 echo "Run: simulate \"\$MUJOCO_DIR/model/humanoid/humanoid.xml\""
