@@ -11,6 +11,7 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 INSTALLER = SCRIPTS / "installers/install-ai-tools.sh"
 HELPER = SCRIPTS / "helpers/configure_codex.py"
+TEMPLATE = SCRIPTS.parent / "config/codex/config.toml"
 CONFIG_ENV = {
     "CODEX_MODEL": "regression-main",
     "CODEX_REASONING": "high",
@@ -92,75 +93,161 @@ class CodexConfigTest(unittest.TestCase):
             self.assertEqual((config.stat().st_ino, backup.stat().st_ino), before)
 
     def _run(self, original: str, **overrides: str) -> tuple[subprocess.CompletedProcess[str], str]:
-        """在已有文件上执行一次配置更新。"""
+        """用独立测试数据验证合并规则，不依赖用户在仓库模板中选择的默认值。"""
+        template = 'model = "fixture"\n[features]\nmulti_agent = true\n[agents]\nenabled = true\n'
         with tempfile.TemporaryDirectory(prefix="ai-tools-config-test-") as directory:
+            installer = self._standalone(directory, template)
             config = Path(directory) / "config.toml"
             config.write_text(original, encoding="utf-8")
-            result = self._configure(directory, **overrides)
+            result = self._configure(directory, installer=installer, **overrides)
             return result, config.read_text(encoding="utf-8")
 
     def test_empty_config(self) -> None:
         """空配置仍能生成有效且可重复更新的 TOML。"""
         self._check_config("")
 
+    def _standalone(self, directory: str, template: str) -> Path:
+        """构造脱离仓库的三文件安装目录。"""
+        scripts = Path(directory) / "AI tools"
+        scripts.mkdir()
+        for source in (INSTALLER, HELPER):
+            (scripts / source.name).write_bytes(source.read_bytes())
+        (scripts / TEMPLATE.name).write_text(template, encoding="utf-8")
+        return scripts / INSTALLER.name
+
     def test_standalone_installer(self) -> None:
-        """脱离仓库时按安装脚本的位置查找辅助程序，不依赖当前工作目录。"""
+        """从安装器所在目录读取自定义模板，初装保留注释，环境变量可单独覆盖。"""
+        template = """# my settings
+model = "personal" # keep
+model_reasoning_effort = "persistent"
+[features]
+memories = false
+[agents]
+max_concurrent_threads_per_session = 3
+[memories]
+extract_model = "custom-extract"
+"""
         with tempfile.TemporaryDirectory() as directory:
-            scripts = Path(directory) / "AI tools"
-            scripts.mkdir()
-            installer = scripts / INSTALLER.name
-            installer.write_bytes(INSTALLER.read_bytes())
-            (scripts / HELPER.name).write_bytes(HELPER.read_bytes())
+            installer = self._standalone(directory, template)
             result = self._configure(
                 directory, installer=installer, CODEX_HOME="-custom home", CODEX_MODEL="standalone",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             config = Path(directory) / "-custom home/config.toml"
-            self.assertEqual(tomllib.loads(config.read_text())["model"], "standalone")
+            self.assertEqual(config.read_text(), template.replace('"personal"', '"standalone"'))
+            self.assertEqual(installer.with_name(TEMPLATE.name).read_text(), template)
 
-    def test_missing_helper_stops_before_install(self) -> None:
-        """独立运行缺少辅助程序时，在调用安装命令之前给出缺失路径。"""
+    def test_template_fills_gaps_on_reinstall(self) -> None:
+        """新模板只补缺失值。已有值、旧键和显式覆盖分别走对应的优先级。"""
+        template = """model = "template-model"
+service_tier = "flex"
+[features]
+memories = false
+multi_agent = false
+[agents]
+max_concurrent_threads_per_session = 5
+default_subagent_model = "template-subagent"
+"""
+        original = """model = "local-model" # personal
+[features]
+memories = true
+[agents]
+max_threads = 2
+[projects.example]
+trust_level = "trusted"
+"""
         with tempfile.TemporaryDirectory() as directory:
-            installer = Path(directory) / INSTALLER.name
-            installer.write_bytes(INSTALLER.read_bytes())
-            # 即使预检失效，测试进程也找不到 sudo、APT 或 npm。
-            commands = Path(directory) / "bin"
-            commands.mkdir()
-            (commands / "dirname").symlink_to("/usr/bin/dirname")
-            result = subprocess.run(
-                ["/bin/bash", str(installer)], cwd=directory,
-                env={"PATH": str(commands), "HOME": directory},
-                capture_output=True, text=True,
+            installer = self._standalone(directory, template)
+            config = Path(directory) / "config.toml"
+            config.write_text(original)
+            result = self._configure(
+                directory, installer=installer, CODEX_MODEL="", CODEX_SERVICE_TIER="priority",
             )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(str(installer.with_name(HELPER.name)), result.stderr)
-            self.assertCountEqual(Path(directory).iterdir(), [installer, commands])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = tomllib.loads(config.read_text())
+            self.assertEqual(data["model"], "local-model")
+            self.assertEqual(data["service_tier"], "priority")
+            self.assertEqual(data["features"], {"memories": True, "multi_agent": False})
+            self.assertEqual(data["agents"]["max_concurrent_threads_per_session"], 2)
+            self.assertEqual(data["agents"]["default_subagent_model"], "template-subagent")
+            self.assertEqual(data["projects"], {"example": {"trust_level": "trusted"}})
+            self.assertIn("# personal", config.read_text())
+            self.assertEqual(config.with_suffix(".toml.bak").read_text(), original)
+            before = config.stat().st_ino
+            again = self._configure(directory, installer=installer)
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertEqual(config.stat().st_ino, before)
+
+    def test_invalid_template_keeps_existing_file(self) -> None:
+        """模板拼写、语法和类型错误都要指出来源，不能改写已有配置。"""
+        for invalid in (
+            'model = [', 'model = ""', 'model_reasoning_effort = "bogus"',
+            'service_tier = "ultrafast"', 'features.memories = "false"',
+            'agents.max_concurrent_threads_per_session = true',
+            'agents.max_concurrent_threads_per_session = 0', 'agents.enabeld = true',
+            'modle = "typo"', 'agents = false',
+        ):
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as directory:
+                installer = self._standalone(directory, invalid)
+                config = Path(directory) / "config.toml"
+                original = 'model = "local-model"\n'
+                config.write_text(original)
+                result = self._configure(directory, installer=installer, CODEX_MODEL="override")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(str(installer.with_name(TEMPLATE.name)), result.stderr)
+                self.assertEqual(config.read_text(), original)
+                self.assertFalse(config.with_suffix(".toml.bak").exists())
+
+    def test_check_only(self) -> None:
+        """单独检查模板不依赖用户配置，也不创建任何安装文件。"""
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.toml"
+            config.write_text("invalid user config")
+            template = Path(directory) / "custom.toml"
+            template.write_text('agents.enabled = "yes"')
+            for arguments, success in (([], True), (["--template", str(template)], False)):
+                result = subprocess.run(
+                    ["/usr/bin/python3", "-I", str(HELPER), "--check", *arguments],
+                    cwd=directory, capture_output=True, text=True,
+                    env={"HOME": directory, "CODEX_HOME": directory, "PATH": os.defpath},
+                )
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                if success:
+                    self.assertIn(str(TEMPLATE), result.stdout)
+                else:
+                    self.assertIn("agents.enabled", result.stderr)
+            self.assertEqual(config.read_text(), "invalid user config")
+            self.assertCountEqual(Path(directory).iterdir(), [config, template])
+
+    def test_missing_file_stops_before_install(self) -> None:
+        """缺少辅助程序或模板时，在调用安装命令之前给出缺失路径。"""
+        for missing in (HELPER, TEMPLATE):
+            with self.subTest(missing=missing.name), tempfile.TemporaryDirectory() as directory:
+                installer = self._standalone(directory, TEMPLATE.read_text())
+                path = installer.with_name(missing.name)
+                path.unlink()
+                # 即使预检失效，测试进程也找不到 sudo、APT 或 npm。
+                commands = Path(directory) / "bin"
+                commands.mkdir()
+                (commands / "dirname").symlink_to("/usr/bin/dirname")
+                result = subprocess.run(
+                    ["/bin/bash", str(installer)], cwd=directory,
+                    env={"PATH": str(commands), "HOME": directory},
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(str(path), result.stderr)
+                self.assertCountEqual(Path(directory).iterdir(), [installer.parent, commands])
 
     def test_first_install(self) -> None:
-        """初装使用约定的默认值，新文件仅当前用户可读写。"""
+        """初装直接沿用仓库模板的排版与注释，新文件仅当前用户可读写。"""
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "config.toml"
             result = self._configure(directory)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("added top-level: model model_reasoning_effort", result.stdout)
             self.assertEqual(config.stat().st_mode & 0o777, 0o600)
             self.assertFalse(config.with_suffix(".toml.bak").exists())
-            data = tomllib.loads(config.read_text(encoding="utf-8"))
-        self.assertEqual(data["model"], "gpt-6.3-astra")
-        self.assertEqual(data["model_reasoning_effort"], "high")
-        self.assertEqual(data["service_tier"], "default")
-        self.assertEqual(data["approval_policy"], "never")
-        self.assertEqual(data["sandbox_mode"], "danger-full-access")
-        self.assertIs(data["sandbox_workspace_write"]["network_access"], True)
-        self.assertEqual(data["features"], {"multi_agent": True, "memories": True})
-        self.assertEqual(data["agents"], {
-            "enabled": True,
-            "max_concurrent_threads_per_session": 6,
-            "default_subagent_model": "gpt-6.3-astra",
-            "default_subagent_reasoning_effort": "medium",
-            "interrupt_message": True,
-        })
-        self.assertNotIn("memories", data)
+            self.assertEqual(config.read_bytes(), TEMPLATE.read_bytes())
 
     def test_reinstall_preserves_existing_settings(self) -> None:
         """已有值（包括 false）优先于初装默认值，空环境变量不触发覆盖。"""
@@ -310,7 +397,7 @@ interrupt_message = false
                         directory, setup="trap '' XFSZ; ulimit -f 32", CODEX_MODEL="x" * 40000,
                     )
                 else:
-                    result = self._configure(directory)
+                    result = self._configure(directory, CODEX_MODEL="changed")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(config.read_text(encoding="utf-8"), original)
                 if failure == "backup":
@@ -331,7 +418,7 @@ interrupt_message = false
                 if config != link:
                     config.write_bytes(b"# original\n")
                 original = config.read_bytes()
-                result = self._configure(directory)
+                result = self._configure(directory, CODEX_MODEL="changed")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertTrue(link.is_symlink())
                 self.assertEqual(target.read_bytes(), b"# preserve\n")

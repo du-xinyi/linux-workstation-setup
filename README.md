@@ -8,6 +8,7 @@
 ├── .github/workflows/ci.yml       # 语法检查、ShellCheck 与单元测试
 ├── config/
 │   └── codex/
+│       ├── config.toml            # Codex 个人设置模板
 │       └── AGENTS.md              # Codex 全局工作规范模板
 ├── scripts/                       # 自定义安装与配置脚本
 │   ├── installers/               # 各组件安装入口
@@ -394,34 +395,46 @@ GitHub `releases/latest` 的重定向解析最新正式版，不固定版本号�
 CC Switch 需要 glibc 2.35+ 和 WebKitGTK 4.1（如 Ubuntu 22.04+ / Debian 12+）。
 安装后可从应用菜单启动，或在桌面会话运行 `cc-switch`。
 
-`ai-tools` 在注册 MCP 前调用 [configure_codex.py](scripts/helpers/configure_codex.py)
-合并 `${CODEX_HOME:-$HOME/.codex}/config.toml`。使用 `./setup.sh ai-tools` 时会自动定位该文件。
-脱离仓库运行时，将 `install-ai-tools.sh` 和 `configure_codex.py` 放在同一目录。
-缺少辅助程序时，脚本会在安装前退出。
+### 自定义 Codex 配置
 
-每项按 **非空环境变量 > 已有配置 > 初装默认值** 取值。重装时，未指定的项只补缺失值，
-保留已有的模型、推理强度、权限和关闭的功能。记忆模型仅在显式指定时写入。
+**新机器的默认值**集中在 [config/codex/config.toml](config/codex/config.toml)。
+按文件里的中文注释修改主模型、推理强度、权限和子代理设置。
+运行 `./setup.sh ai-tools` 时，安装器会读取模板，初装会保留注释和排版。
 
-| 配置项 | 默认值 | 环境变量 |
-|---|---|---|
-| `model` | `gpt-6.3-astra` | `CODEX_MODEL` |
-| `model_reasoning_effort` | `high` | `CODEX_REASONING`（`low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`） |
-| `service_tier` | `default` | `CODEX_SERVICE_TIER`（`default` / `priority` / `flex`，兼容 `fast`） |
-| `approval_policy` | `never` | `CODEX_APPROVAL`（`on-request` / `never`） |
-| `sandbox_mode` | `danger-full-access` | `CODEX_SANDBOX`（`read-only` / `workspace-write` / `danger-full-access`） |
-| `[sandbox_workspace_write].network_access` | `true` | `CODEX_NETWORK`（`enabled` / `disabled`） |
-| `[features].multi_agent` | `true` | `CODEX_MULTI_AGENT`（`enabled` / `disabled`） |
-| `[features].memories` | `true` | `CODEX_MEMORIES`（`enabled` / `disabled`） |
-| `[agents].enabled` | `true` | `CODEX_AGENTS_ENABLED`（`enabled` / `disabled`） |
-| `[agents].max_concurrent_threads_per_session` | `6` | `CODEX_AGENTS_MAX_THREADS`（单会话并发上限，64 位有符号正整数） |
-| `[agents].default_subagent_model` | `gpt-6.3-astra` | `CODEX_SUBAGENT_MODEL` |
-| `[agents].default_subagent_reasoning_effort` | `medium` | `CODEX_SUBAGENT_REASONING`（与 `CODEX_REASONING` 选项相同） |
-| `[agents].interrupt_message` | `true` | `CODEX_AGENTS_INTERRUPT_MESSAGE`（保留中断消息，`enabled` / `disabled`） |
-| `[memories].extract_model` | 不写入（随当前客户端） | `CODEX_EXTRACT_MODEL` |
-| `[memories].consolidation_model` | 不写入（随当前客户端） | `CODEX_CONSOLIDATION_MODEL` |
+修改后可在仓库根目录检查 TOML 语法、字段名和取值。这条命令只读模板，不安装软件或访问个人配置。
 
-每个枚举参数只能指定一个选项。模型名不能包含双引号、反斜杠或换行。
+```bash
+/usr/bin/python3 -I scripts/helpers/configure_codex.py --check
+```
+
+**已安装的机器**直接编辑 `${CODEX_HOME:-$HOME/.codex}/config.toml`。
+重装按 **非空环境变量 > 本机已有值 > 仓库模板** 取值。修改模板只影响初装和缺失项，
+已有的自定义设置及关闭的功能会保留。模板中注释掉的键不会补写，仍可用环境变量单独设置。
+
+脱离仓库运行时，把 `install-ai-tools.sh`、[configure_codex.py](scripts/helpers/configure_codex.py)
+和模板 `config.toml` 放在同一目录，并与目标配置目录分开。缺少文件时会在安装前退出。
+
+模板支持下表中的设置。布尔值在 TOML 中写成 `true` 或 `false`，对应环境变量使用
+`enabled` 或 `disabled`。并发数使用正整数，模型名不能包含双引号、反斜杠或换行。
 模型和推理档位的实际可用性以当前客户端和账户为准。
+
+| 模板中的配置项 | 覆盖该项的环境变量 |
+|---|---|
+| `model` | `CODEX_MODEL` |
+| `model_reasoning_effort` | `CODEX_REASONING` |
+| `service_tier` | `CODEX_SERVICE_TIER` |
+| `approval_policy` | `CODEX_APPROVAL` |
+| `sandbox_mode` | `CODEX_SANDBOX` |
+| `sandbox_workspace_write.network_access` | `CODEX_NETWORK` |
+| `features.multi_agent` | `CODEX_MULTI_AGENT` |
+| `features.memories` | `CODEX_MEMORIES` |
+| `agents.enabled` | `CODEX_AGENTS_ENABLED` |
+| `agents.max_concurrent_threads_per_session` | `CODEX_AGENTS_MAX_THREADS` |
+| `agents.default_subagent_model` | `CODEX_SUBAGENT_MODEL` |
+| `agents.default_subagent_reasoning_effort` | `CODEX_SUBAGENT_REASONING` |
+| `agents.interrupt_message` | `CODEX_AGENTS_INTERRUPT_MESSAGE` |
+| `memories.extract_model` | `CODEX_EXTRACT_MODEL` |
+| `memories.consolidation_model` | `CODEX_CONSOLIDATION_MODEL` |
 
 **初装默认不启用沙箱，也不请求命令审批**。Codex 可以在当前用户权限内直接执行命令、读写文件，
 仅适合可信的个人工作站。如需限制写入范围并启用按需审批，可运行以下命令。
@@ -434,8 +447,8 @@ CODEX_APPROVAL=on-request CODEX_SANDBOX=workspace-write ./setup.sh ai-tools
 `[agents]` 里的 `max_threads` 会迁移为 `max_concurrent_threads_per_session`。
 新旧键同时存在时优先使用新键。自定义指令、代理角色和其他配置会保留。
 
-脚本用系统 Python 的 `tomllib` 校验原文件和合并结果。系统 Python 低于 3.11 时，
-安装器通过 APT 补装 `python3-tomli`。基础配置无变化时跳过写入和备份。
+脚本用系统 Python 的 `tomllib` 校验模板、原文件和合并结果。系统 Python 低于 3.11 时，
+独立检查需要 `python3-tomli`，安装器会通过 APT 补装。基础配置无变化时跳过写入和备份。
 有变化时先写临时文件，将已有配置依次备份为 `config.toml.bak`、`config.toml.bak.1` 等，
 再原子替换原文件。校验、写入或备份失败时停止，保留原文件。
 
@@ -446,11 +459,11 @@ CODEX_APPROVAL=on-request CODEX_SANDBOX=workspace-write ./setup.sh ai-tools
 
 ## 维护约定
 
-- `config/` 保存随安装脚本分发的配置模板；Codex 全局协作规范在 `config/codex/AGENTS.md` 中维护。
+- `config/codex/` 中的 `config.toml` 维护安装默认值，`AGENTS.md` 维护全局协作规范。
 - `vendor/` 用于保存上游发布的原始安装器。安装器文件不提交到 Git 仓库，
   通过 `vendor/download-installers.sh` 下载。
 - `scripts/installers/` 保存各组件的安装流程、默认配置和对官方安装器的封装。
-- `scripts/helpers/` 保存安装和运行时使用的辅助程序。Codex 配置合并逻辑和默认值在 `configure_codex.py` 中维护。
+- `scripts/helpers/configure_codex.py` 负责校验模板、解析环境变量和合并已有配置。
 - `scripts/lib/` 保存系统检查、步骤输出、APT 更新和 Shell 配置选择等公共函数，
   通过 `common.sh` 统一加载。
 - 组件信息集中在 `setup.sh` 顶部的 `COMPONENT_TABLE`（标准名、安装脚本、别名、是否需要 APT

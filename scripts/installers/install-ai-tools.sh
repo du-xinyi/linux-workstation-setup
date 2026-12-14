@@ -6,16 +6,18 @@ set -Eeuo pipefail
 
 trap 'echo "Error: command failed at line ${LINENO}." >&2' ERR
 
-# 仓库内复用公共函数，独立运行时从脚本所在目录加载配置工具。
+# 独立运行时，安装脚本、配置工具和 TOML 模板放在同一目录。
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "$SCRIPT_DIR/../../scripts/lib/common.sh" ]]; then
     ROOT_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
     CODEX_CONFIG_HELPER="$ROOT_DIR/scripts/helpers/configure_codex.py"
+    CODEX_CONFIG_TEMPLATE="$ROOT_DIR/config/codex/config.toml"
     # shellcheck disable=SC1091
     . "$ROOT_DIR/scripts/lib/common.sh"
 else
     ROOT_DIR=""
     CODEX_CONFIG_HELPER="$SCRIPT_DIR/configure_codex.py"
+    CODEX_CONFIG_TEMPLATE="$SCRIPT_DIR/config.toml"
     require_non_root() {
         if (( EUID == 0 )); then
             echo "Please run as a normal user, not root: $1" >&2
@@ -50,7 +52,7 @@ else
         sudo apt-get update
     }
 fi
-readonly ROOT_DIR CODEX_CONFIG_HELPER
+readonly ROOT_DIR CODEX_CONFIG_HELPER CODEX_CONFIG_TEMPLATE
 readonly SETUP_STEP_TOTAL=9
 
 # MCP 服务器
@@ -136,7 +138,8 @@ configure_opencode_mcp() {
 
 # 使用隔离模式的系统 Python，避免受 Conda 和用户安装包影响。
 configure_codex_base() {
-    /usr/bin/python3 -I "$CODEX_CONFIG_HELPER" -- "${CODEX_HOME:-$HOME/.codex}/config.toml"
+    /usr/bin/python3 -I "$CODEX_CONFIG_HELPER" --template "$CODEX_CONFIG_TEMPLATE" \
+        -- "${CODEX_HOME:-$HOME/.codex}/config.toml"
 }
 
 # 从仓库模板安装全局协作规范；默认遵循 CODEX_HOME，并保留已有文件。
@@ -167,11 +170,13 @@ if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
     return 0
 fi
 
-if [[ ! -f "$CODEX_CONFIG_HELPER" || ! -r "$CODEX_CONFIG_HELPER" ]]; then
-    echo "Cannot read Codex helper: $CODEX_CONFIG_HELPER" >&2
-    echo "Use the full repository or place configure_codex.py next to install-ai-tools.sh." >&2
-    exit 1
-fi
+for file in "$CODEX_CONFIG_HELPER" "$CODEX_CONFIG_TEMPLATE"; do
+    if [[ ! -f "$file" || ! -r "$file" ]]; then
+        echo "Cannot read required Codex file: $file" >&2
+        echo "Use the full repository or place configure_codex.py and config.toml next to install-ai-tools.sh." >&2
+        exit 1
+    fi
+done
 
 echo "======================================"
 echo " Ubuntu/Debian AI Tools Installer (Codex / Claude Code / OpenCode / ast-grep / CC Switch)"

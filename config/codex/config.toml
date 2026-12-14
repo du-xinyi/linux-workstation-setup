@@ -1,0 +1,33 @@
+# 个人常用设置
+# 初装使用这份模板。重装只补缺失项，非空 CODEX_* 环境变量可覆盖已有值。
+# 字符串保留引号，开关用 true 或 false。顶层设置写在第一个 [表名] 之前。
+
+# 主模型与推理
+model = "gpt-6.3-astra"
+model_reasoning_effort = "max"  # low / medium / high / xhigh / max / ultra / persistent
+service_tier = "default"         # default / priority / flex，兼容 fast
+
+# 命令权限
+# never 与 danger-full-access 搭配时不请求审批，也不启用沙箱。仅在可信工作站使用。
+# 如需限制写入范围并按需审批，将下面两项依次改为 "on-request" 和 "workspace-write"。
+approval_policy = "never"           # on-request / never
+sandbox_mode = "danger-full-access" # read-only / workspace-write / danger-full-access
+
+[sandbox_workspace_write]
+network_access = true  # 仅在 workspace-write 下控制网络访问
+
+[features]
+multi_agent = true  # 多代理协作工具
+memories = true     # 记忆功能
+
+[agents]
+enabled = true  # 启用子代理
+max_concurrent_threads_per_session = 6  # 并发子代理上限，不含主代理
+default_subagent_model = "gpt-6.3-astra"
+default_subagent_reasoning_effort = "high"  # 可选值同主模型推理强度
+interrupt_message = true  # 记录代理被中断的消息
+
+# 记忆模型默认由客户端选择。如需指定，取消表头和对应行的注释，再填入模型名。
+# [memories]
+# extract_model = ""        # 提取记忆
+# consolidation_model = ""  # 整理记忆

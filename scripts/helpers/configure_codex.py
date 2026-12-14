@@ -21,11 +21,86 @@ else:
     import tomli as tomllib
 
 
-def _merge(config: dict) -> dict[str, dict]:
-    """按非空环境变量、已有值、初装默认值的优先级合并，记录需要改写的键。"""
+# 这里只维护安装器支持的键、环境变量和取值约束。默认值统一来自 config/codex/config.toml。
+_MAX_INTEGER = 2**63 - 1
+_REASONING = ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+_THREADS = "max_concurrent_threads_per_session"
+_OPTIONS = {
+    "": {
+        "model": ("CODEX_MODEL", str),
+        "model_reasoning_effort": ("CODEX_REASONING", _REASONING),
+        "service_tier": ("CODEX_SERVICE_TIER", ("default", "priority", "flex", "fast")),
+        "approval_policy": ("CODEX_APPROVAL", ("on-request", "never")),
+        "sandbox_mode": ("CODEX_SANDBOX", ("read-only", "workspace-write", "danger-full-access")),
+    },
+    "sandbox_workspace_write": {
+        "network_access": ("CODEX_NETWORK", bool),
+    },
+    "features": {
+        "multi_agent": ("CODEX_MULTI_AGENT", bool),
+        "memories": ("CODEX_MEMORIES", bool),
+    },
+    "agents": {
+        "enabled": ("CODEX_AGENTS_ENABLED", bool),
+        _THREADS: ("CODEX_AGENTS_MAX_THREADS", int),
+        "default_subagent_model": ("CODEX_SUBAGENT_MODEL", str),
+        "default_subagent_reasoning_effort": ("CODEX_SUBAGENT_REASONING", _REASONING),
+        "interrupt_message": ("CODEX_AGENTS_INTERRUPT_MESSAGE", bool),
+    },
+    "memories": {
+        "extract_model": ("CODEX_EXTRACT_MODEL", str),
+        "consolidation_model": ("CODEX_CONSOLIDATION_MODEL", str),
+    },
+}
+
+
+def _value(name: str, value: object, kind: type | tuple[str, ...], *, env: bool = False) -> object:
+    """模板使用 TOML 原生类型，只有环境变量需要从文本转换。"""
+    if isinstance(kind, tuple):
+        if value not in kind:
+            raise ValueError(f"Invalid {name} (expected one of: {', '.join(kind)})")
+    elif kind is bool:
+        if env:
+            if value not in ("enabled", "disabled"):
+                raise ValueError(f"Invalid {name} (expected enabled or disabled)")
+            return value == "enabled"
+        if not isinstance(value, bool):
+            raise ValueError(f"Invalid {name} (expected true or false)")
+    elif kind is int:
+        if env and isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,18}", value):
+            value = int(value)
+        if type(value) is not int or not 1 <= value <= _MAX_INTEGER:
+            raise ValueError(f"Invalid {name} (expected an integer in 1..{_MAX_INTEGER})")
+    elif not isinstance(value, str) or not value.strip() or re.search(r'["\\\r\n]', value):
+        raise ValueError(
+            f"Invalid {name} (expected a model name without quotes, backslashes or newlines)"
+        )
+    return value
+
+
+def _load_template(path: Path) -> tuple[str, dict]:
+    """检查整份模板，避免拼错键名或类型后安装器仍然报告成功。"""
+    try:
+        text = path.read_bytes().decode("utf-8")
+        defaults = tomllib.loads(text)
+        for key, value in defaults.items():
+            if key in _OPTIONS[""]:
+                _value(key, value, _OPTIONS[""][key][1])
+            elif key and key in _OPTIONS and isinstance(value, dict):
+                for field, item in value.items():
+                    if field not in _OPTIONS[key]:
+                        raise ValueError(f"Unknown option: {key}.{field}")
+                    _value(f"{key}.{field}", item, _OPTIONS[key][field][1])
+            else:
+                raise ValueError(f"Unknown option or invalid table: {key}")
+    except ValueError as error:
+        raise ValueError(f"Invalid Codex template {path}: {error}") from error
+    return text, defaults
+
+
+def _merge(config: dict, defaults: dict) -> dict[str, dict]:
+    """按非空环境变量、已有值、模板的优先级合并，记录需要改写的键。"""
     changes: dict[str, dict] = {}
-    # Codex 读取 TOML 整数时使用有符号 64 位范围。
-    max_integer = 2**63 - 1
 
     def table(section: str) -> dict:
         target = config.setdefault(section, {}) if section else config
@@ -33,37 +108,10 @@ def _merge(config: dict) -> dict[str, dict]:
             raise ValueError(f"Expected a TOML table for [{section}]")
         return target
 
-    def option(
-        section: str, key: str, name: str, default: object = None, choices: tuple = (),
-    ) -> None:
-        raw = os.environ.get(name)
-        if not raw and (default is None or key in table(section)):
-            return
-        value = default
-        if raw:
-            if choices:
-                if raw not in choices:
-                    raise ValueError(f"Invalid {name} (expected one of: {', '.join(choices)})")
-                value = raw
-            elif isinstance(default, bool):
-                if raw not in ("enabled", "disabled"):
-                    raise ValueError(f"Invalid {name} (expected enabled or disabled)")
-                value = raw == "enabled"
-            elif isinstance(default, int):
-                if not re.fullmatch(r"[1-9][0-9]{0,18}", raw) or int(raw) > max_integer:
-                    raise ValueError(f"Invalid {name} (expected an integer in 1..{max_integer})")
-                value = int(raw)
-            else:
-                if re.search(r'["\\\r\n]', raw):
-                    raise ValueError(f"Invalid {name} (quotes, backslashes or newlines)")
-                value = raw
-        target = table(section)
-        if type(target.get(key)) is not type(value) or target.get(key) != value:
-            target[key] = value
-            changes.setdefault(section, {})[key] = value
-
     # 旧键只在没有正式键或显式覆盖时提供值。无法安全迁移时保留原文件。
     def migrate(section: str, key: str, dest: str, new_key: str, name: str) -> None:
+        if section and section not in config:
+            return
         source = table(section)
         if key not in source:
             return
@@ -76,33 +124,27 @@ def _merge(config: dict) -> dict[str, dict]:
                 value = value == "enabled"
             if not isinstance(value, bool):
                 raise ValueError("Invalid legacy network_access")
-        elif type(value) is not int or not 1 <= value <= max_integer:
+        elif type(value) is not int or not 1 <= value <= _MAX_INTEGER:
             raise ValueError("Invalid legacy agents.max_threads")
         table(dest)[new_key] = value
         changes.setdefault(dest, {})[new_key] = value
 
-    reasoning = ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
-    threads = "max_concurrent_threads_per_session"
-    option("", "model", "CODEX_MODEL", "gpt-6.3-astra")
-    option("", "model_reasoning_effort", "CODEX_REASONING", "high", reasoning)
-    option("", "service_tier", "CODEX_SERVICE_TIER", "default",
-           ("default", "priority", "flex", "fast"))
-    option("", "approval_policy", "CODEX_APPROVAL", "never", ("on-request", "never"))
-    option("", "sandbox_mode", "CODEX_SANDBOX", "danger-full-access",
-           ("read-only", "workspace-write", "danger-full-access"))
     migrate("", "network_access", "sandbox_workspace_write", "network_access", "CODEX_NETWORK")
-    option("sandbox_workspace_write", "network_access", "CODEX_NETWORK", True)
-    option("features", "multi_agent", "CODEX_MULTI_AGENT", True)
-    option("features", "memories", "CODEX_MEMORIES", True)
-    option("agents", "enabled", "CODEX_AGENTS_ENABLED", True)
-    migrate("agents", "max_threads", "agents", threads, "CODEX_AGENTS_MAX_THREADS")
-    option("agents", threads, "CODEX_AGENTS_MAX_THREADS", 6)
-    option("agents", "default_subagent_model", "CODEX_SUBAGENT_MODEL", "gpt-6.3-astra")
-    option("agents", "default_subagent_reasoning_effort", "CODEX_SUBAGENT_REASONING",
-           "medium", reasoning)
-    option("agents", "interrupt_message", "CODEX_AGENTS_INTERRUPT_MESSAGE", True)
-    option("memories", "extract_model", "CODEX_EXTRACT_MODEL")
-    option("memories", "consolidation_model", "CODEX_CONSOLIDATION_MODEL")
+    migrate("agents", "max_threads", "agents", _THREADS, "CODEX_AGENTS_MAX_THREADS")
+    for section, options in _OPTIONS.items():
+        fallback = defaults.get(section, {}) if section else defaults
+        for key, (name, kind) in options.items():
+            raw = os.environ.get(name)
+            if raw:
+                value = _value(name, raw, kind, env=True)
+            elif key in fallback and key not in table(section):
+                value = fallback[key]
+            else:
+                continue
+            target = table(section)
+            if type(target.get(key)) is not type(value) or target.get(key) != value:
+                target[key] = value
+                changes.setdefault(section, {})[key] = value
     return changes
 
 
@@ -245,24 +287,32 @@ def _backup(path: Path, saved: Path) -> Path:
                 raise ValueError(f"Codex backup is not a regular file: {backup}")
 
 
-def _configure(path: Path) -> None:
+def _configure(path: Path, template: Path) -> None:
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError(f"Codex config is not a regular file: {path}")
     exists = path.exists()
+    if exists and path.samefile(template):
+        raise ValueError(f"Codex template and target must be different files: {path}")
+    template_text, defaults = _load_template(template)
     original = path.read_bytes() if exists else b""
-    text = original.decode("utf-8")
+    # 初装连同模板的注释和排版一起保留。已有配置只在原文上改动相关键。
+    original_text = original.decode("utf-8")
+    text = original_text or template_text
     # 不改写浮点数，按原文比较，避免非受管键中的 nan 导致两次解析结果永不相等。
     config = tomllib.loads(text, parse_float=str)
-    original_keys = set(config)
-    changes = _merge(config)
-    if not changes:
+    original_keys = set(config) if original else set()
+    changes = _merge(config, defaults)
+    if not changes and exists and text == original_text:
         print(f"Codex config already up to date: {path}")
         return
 
-    added = [key for key in changes.get("", {}) if key not in original_keys]
-    summary = f"added top-level: {' '.join(added)};" if added else "base,"
-    synced = "features, agents and memories" if "memories" in changes else "features and agents"
-    updated = _render(text, changes)
+    added = [key for key in _OPTIONS[""] if key in config and key not in original_keys]
+    summary = f"added top-level: {' '.join(added)}" if added else "base"
+    written = changes if original else config
+    sections = [key for key in _OPTIONS if key and key in written]
+    if sections:
+        summary += f"; {' and '.join(sections)} synchronized"
+    updated = _render(text, changes) if changes else text
     if tomllib.loads(updated, parse_float=str) != config:
         raise ValueError("TOML update did not match the expected configuration")
 
@@ -278,18 +328,30 @@ def _configure(path: Path) -> None:
             backup = _backup(path, saved)
             print(f"Codex config backup -> {backup}")
         staged.replace(path)
-    print(f"Codex config -> {path} ({summary} {synced} synchronized)")
+    print(f"Codex config -> {path} ({summary})")
 
 
 def main() -> None:
-    """校验目标路径参数，按安装器的环境变量合并配置。"""
+    """从 TOML 模板补齐用户配置，允许安装器通过环境变量覆盖指定项。"""
+    directory = Path(__file__).resolve().parent
+    template = directory / "config.toml"
+    if directory.parts[-2:] == ("scripts", "helpers"):
+        template = directory.parent.parent / "config/codex/config.toml"
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", type=Path, help="Codex config.toml 文件路径")
+    parser.add_argument("--template", type=Path, default=template, help="指定其他 TOML 模板")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--check", action="store_true", help="只检查模板，不读写用户配置")
+    action.add_argument("config", nargs="?", type=Path, help="目标 config.toml 文件路径")
     args = parser.parse_args()
     try:
-        _configure(args.config)
+        if args.check:
+            _load_template(args.template)
+            print(f"Codex template OK: {args.template}")
+        else:
+            _configure(args.config, args.template)
     except (OSError, ValueError) as error:
-        sys.exit(f"Failed to update Codex config: {error}")
+        operation = "check Codex template" if args.check else "update Codex config"
+        sys.exit(f"Failed to {operation}: {error}")
 
 
 if __name__ == "__main__":
