@@ -24,7 +24,7 @@ jobs:
           shellcheck -x -S error setup.sh scripts/lib/*.sh scripts/installers/*.sh vendor/download-installers.sh
 
       - name: Python syntax check
-        run: python3 -m py_compile scripts/helpers/system_status.py
+        run: python3 -m py_compile scripts/helpers/*.py
 
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v

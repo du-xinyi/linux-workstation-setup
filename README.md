@@ -1,6 +1,6 @@
 # Linux Workstation Setup
 
-目录按配置模板、安装流程、运行时辅助程序和公共函数划分：
+目录按配置模板、安装流程、辅助程序和公共函数划分：
 
 ```text
 .
@@ -8,7 +8,7 @@
 ├── .github/workflows/ci.yml       # 语法检查、ShellCheck 与单元测试
 ├── config/
 │   └── codex/
-│       └── AGENTS.md              # Codex 全局多 Agent 协作规范模板
+│       └── AGENTS.md              # Codex 全局工作规范模板
 ├── scripts/                       # 自定义安装与配置脚本
 │   ├── installers/               # 各组件安装入口
 │   │   ├── install-ai-tools.sh
@@ -27,7 +27,8 @@
 │   │   ├── install-rust.sh
 │   │   ├── install-simulators.sh
 │   │   └── install-zsh.sh
-│   ├── helpers/                  # 安装后运行的辅助程序
+│   ├── helpers/                  # 安装和运行时使用的辅助程序
+│   │   ├── configure_codex.py    # 合并、校验和备份 Codex 配置
 │   │   └── system_status.py      # indicator-sysmonitor 自定义状态采集
 │   └── lib/
 │       ├── common.sh              # 公共函数统一加载入口
@@ -371,8 +372,8 @@ Python 脚本通过 APT 安装系统 Python 与常用开发包，可运行 `./se
 Node.js/npm 脚本会通过 NodeSource 源安装 Node.js 与 npm，并全局安装前端工具链
 （pnpm、yarn、typescript、eslint、prettier），同时通过 GitHub 官方 apt 源安装 `gh`（GitHub CLI）。
 
-AI 工具由独立的 `ai-tools` 组件安装（依赖 `npm` 组件先装好）。执行顺序为：基础依赖 →
-Codex/ast-grep → Claude Code → OpenCode → MCP → Codex 配置 → CC Switch → 最终验证。
+AI 工具由独立的 `ai-tools` 组件安装，需先装好 `npm` 组件。脚本依次安装基础依赖、
+Codex/ast-grep、Claude Code 和 OpenCode，再配置 Codex、注册 MCP、安装 CC Switch 并验证环境。
 `@openai/codex@latest` 与 `@ast-grep/cli@latest` 由 npm 全局安装
 （`@ast-grep/cli` 提供 `ast-grep` 命令；脚本会删除其已弃用的 `sg` 别名，避免遮蔽系统的 `/usr/bin/sg`），OpenCode 由官方安装脚本
 `curl -fsSL https://opencode.ai/v2/install | bash` 安装到 `~/.opencode/bin`，并注册两个 MCP 服务器
@@ -393,47 +394,52 @@ GitHub `releases/latest` 的重定向解析最新正式版，不固定版本号�
 CC Switch 需要 glibc 2.35+ 和 WebKitGTK 4.1（如 Ubuntu 22.04+ / Debian 12+）。
 安装后可从应用菜单启动，或在桌面会话运行 `cc-switch`。
 
-ai-tools 脚本还会把 Codex 的基础配置写入 `${CODEX_HOME:-~/.codex}/config.toml`，默认值如下：
+`ai-tools` 在注册 MCP 前调用 [configure_codex.py](scripts/helpers/configure_codex.py)
+合并 `${CODEX_HOME:-$HOME/.codex}/config.toml`。使用 `./setup.sh ai-tools` 时会自动定位该文件。
+脱离仓库运行时，将 `install-ai-tools.sh` 和 `configure_codex.py` 放在同一目录。
+缺少辅助程序时，脚本会在安装前退出。
+
+每项按 **非空环境变量 > 已有配置 > 初装默认值** 取值。重装时，未指定的项只补缺失值，
+保留已有的模型、推理强度、权限和关闭的功能。记忆模型仅在显式指定时写入。
 
 | 配置项 | 默认值 | 环境变量 |
 |---|---|---|
-| `model` | `gpt-6.2-sol` | `CODEX_MODEL` |
-| `model_reasoning_effort` | `high` | `CODEX_REASONING`（`low` / `medium` / `high` / `xhigh` / `max` / `ultra`） |
-| `service_tier` | `default` | `CODEX_SERVICE_TIER`（`default` / `priority` / `flex`；`fast` 为兼容旧写法） |
+| `model` | `gpt-6.3-astra` | `CODEX_MODEL` |
+| `model_reasoning_effort` | `high` | `CODEX_REASONING`（`low` / `medium` / `high` / `xhigh` / `max` / `ultra` / `persistent`） |
+| `service_tier` | `default` | `CODEX_SERVICE_TIER`（`default` / `priority` / `flex`，兼容 `fast`） |
 | `approval_policy` | `never` | `CODEX_APPROVAL`（`on-request` / `never`） |
 | `sandbox_mode` | `danger-full-access` | `CODEX_SANDBOX`（`read-only` / `workspace-write` / `danger-full-access`） |
 | `[sandbox_workspace_write].network_access` | `true` | `CODEX_NETWORK`（`enabled` / `disabled`） |
 | `[features].multi_agent` | `true` | `CODEX_MULTI_AGENT`（`enabled` / `disabled`） |
 | `[features].memories` | `true` | `CODEX_MEMORIES`（`enabled` / `disabled`） |
-| `[memories].extract_model` | 不写入（Codex 内置 `gpt-6-luna`） | `CODEX_EXTRACT_MODEL` |
-| `[memories].consolidation_model` | 不写入（Codex 内置 `gpt-6.1-terra`） | `CODEX_CONSOLIDATION_MODEL` |
+| `[agents].enabled` | `true` | `CODEX_AGENTS_ENABLED`（`enabled` / `disabled`） |
+| `[agents].max_concurrent_threads_per_session` | `6` | `CODEX_AGENTS_MAX_THREADS`（单会话并发上限，64 位有符号正整数） |
+| `[agents].default_subagent_model` | `gpt-6.3-astra` | `CODEX_SUBAGENT_MODEL` |
+| `[agents].default_subagent_reasoning_effort` | `medium` | `CODEX_SUBAGENT_REASONING`（与 `CODEX_REASONING` 选项相同） |
+| `[agents].interrupt_message` | `true` | `CODEX_AGENTS_INTERRUPT_MESSAGE`（保留中断消息，`enabled` / `disabled`） |
+| `[memories].extract_model` | 不写入（随当前客户端） | `CODEX_EXTRACT_MODEL` |
+| `[memories].consolidation_model` | 不写入（随当前客户端） | `CODEX_CONSOLIDATION_MODEL` |
 
-以上默认值按 Codex 0.171.0 核对：`gpt-6.2-sol` 是模型目录中的首选模型，`gpt-6.2-astra` 能力最强，
-可在复杂任务中切换；各模型支持 `low` 至 `max` 的推理强度，`gpt-6-luna` 以外的模型还支持 `ultra`，
-已无模型支持 `none` 与 `minimal`。记忆模型默认不写入配置，Codex 使用内置默认值并随版本升级自动更新；
-设置对应环境变量时才写入，未设置时也不会改动 `[memories]` 中已有的值。
+每个枚举参数只能指定一个选项。模型名不能包含双引号、反斜杠或换行。
+模型和推理档位的实际可用性以当前客户端和账户为准。
 
-**默认不启用沙箱，也不请求命令审批**：Codex 可以不经确认执行任意命令、读写任意文件，
-仅适合在可信的个人工作站上使用。需要隔离时建议改用：
+**初装默认不启用沙箱，也不请求命令审批**。Codex 可以在当前用户权限内直接执行命令、读写文件，
+仅适合可信的个人工作站。如需限制写入范围并启用按需审批，可运行以下命令。
 
 ```bash
 CODEX_APPROVAL=on-request CODEX_SANDBOX=workspace-write ./setup.sh ai-tools
 ```
 
-`network_access` 仅在 `workspace-write` 模式下生效，按 Codex 当前格式写入 `[sandbox_workspace_write]`；
-脚本会移除旧版误写的顶层 `network_access`。各开关接受 `enabled` 或 `disabled`，映射为 TOML
-布尔值；字符串值不能包含引号、反斜杠或换行。配置先写入临时文件，系统有 Python 3.11+ 时用
-`tomllib` 校验后才替换原文件，原文件备份为 `config.toml.bak`；其它注释、配置键与表段保持不变。
+顶层 `network_access` 会迁移到 `[sandbox_workspace_write]`，只在 `workspace-write` 模式下生效。
+`[agents]` 里的 `max_threads` 会迁移为 `max_concurrent_threads_per_session`。
+新旧键同时存在时优先使用新键。自定义指令、代理角色和其他配置会保留。
 
-脚本同时写入 Codex 的 `[agents]` 全局子代理配置：默认启用子代理，单个会话最多并发 6 个，
-子代理默认使用 `gpt-6.2-sol` 和 `medium` 推理强度（不设置时 Codex 会沿用主代理的模型与推理强度），
-并保留代理被中断时的上下文消息。
-可通过 `CODEX_AGENTS_ENABLED`、`CODEX_AGENTS_MAX_THREADS`、`CODEX_SUBAGENT_MODEL`、
-`CODEX_SUBAGENT_REASONING`、`CODEX_AGENTS_INTERRUPT_MESSAGE` 覆盖；两个开关接受 `enabled` 或
-`disabled`，并发数必须为正整数。已有 `[agents]` 表会原位更新，其它配置和自定义代理不会被覆盖；
-旧版 `max_threads` 会迁移为 `max_concurrent_threads_per_session`。
+脚本用系统 Python 的 `tomllib` 校验原文件和合并结果。系统 Python 低于 3.11 时，
+安装器通过 APT 补装 `python3-tomli`。基础配置无变化时跳过写入和备份。
+有变化时先写临时文件，将已有配置依次备份为 `config.toml.bak`、`config.toml.bak.1` 等，
+再原子替换原文件。校验、写入或备份失败时停止，保留原文件。
 
-全局多 Agent 协作规范保存在仓库的 `config/codex/AGENTS.md`。`ai-tools` 配置 Codex 时，
+全局工作规范（含多 Agent 协作与权限边界）保存在仓库的 `config/codex/AGENTS.md`。`ai-tools` 配置 Codex 时，
 会在目标不存在时将模板复制到 `${CODEX_HOME:-$HOME/.codex}/AGENTS.md`；已有文件内容相同则跳过，
 内容不同时保留原文件并输出 `diff -u` 比较命令，不自动覆盖用户定制内容。
 项目专属约束可放在各项目的 `AGENTS.md` 中。
@@ -444,7 +450,7 @@ CODEX_APPROVAL=on-request CODEX_SANDBOX=workspace-write ./setup.sh ai-tools
 - `vendor/` 用于保存上游发布的原始安装器。安装器文件不提交到 Git 仓库，
   通过 `vendor/download-installers.sh` 下载。
 - `scripts/installers/` 保存各组件的安装流程、默认配置和对官方安装器的封装。
-- `scripts/helpers/` 保存安装后运行的辅助程序。
+- `scripts/helpers/` 保存安装和运行时使用的辅助程序。Codex 配置合并逻辑和默认值在 `configure_codex.py` 中维护。
 - `scripts/lib/` 保存系统检查、步骤输出、APT 更新和 Shell 配置选择等公共函数，
   通过 `common.sh` 统一加载。
 - 组件信息集中在 `setup.sh` 顶部的 `COMPONENT_TABLE`（标准名、安装脚本、别名、是否需要 APT

@@ -1,4 +1,4 @@
-"""验证 Codex 配置更新的键名兼容性；运行需要 Python 3.11+。"""
+"""验证 Codex 配置的合并、写入和失败保护，运行需要 Python 3.11+。"""
 
 import os
 from pathlib import Path
@@ -8,7 +8,9 @@ import tomllib
 import unittest
 
 
-INSTALLER = Path(__file__).resolve().parents[1] / "scripts/installers/install-ai-tools.sh"
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+INSTALLER = SCRIPTS / "installers/install-ai-tools.sh"
+HELPER = SCRIPTS / "helpers/configure_codex.py"
 CONFIG_ENV = {
     "CODEX_MODEL": "regression-main",
     "CODEX_REASONING": "high",
@@ -29,14 +31,30 @@ CONFIG_ENV = {
 
 
 class CodexConfigTest(unittest.TestCase):
+    def _configure(
+        self, directory: str, *, installer: Path = INSTALLER, setup: str = "", **overrides: str,
+    ) -> subprocess.CompletedProcess[str]:
+        """只传入测试指定的环境变量，隔离宿主的 Codex 配置。"""
+        env = {
+            "PATH": os.defpath,
+            "HOME": directory,
+            "CODEX_HOME": directory,
+            "TMPDIR": directory,
+            **overrides,
+        }
+        runner = 'source "$1"\n' + setup + "\nconfigure_codex_base"
+        return subprocess.run(
+            ["bash", "-c", runner, "test", str(installer)],
+            cwd=directory, env=env, capture_output=True, text=True,
+        )
+
     def _check_config(self, original: str) -> None:
         tomllib.loads(original)
         with tempfile.TemporaryDirectory(prefix="ai-tools-config-test-") as directory:
             config = Path(directory) / "config.toml"
             config.write_text(original, encoding="utf-8")
-            env = {**os.environ, **CONFIG_ENV, "CODEX_HOME": directory}
-            command = ["bash", "-c", 'source "$1"; configure_codex_base', "test", str(INSTALLER)]
-            first = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
+            first = self._configure(directory, **CONFIG_ENV)
+            self.assertEqual(first.returncode, 0, first.stderr)
             updated = config.read_text(encoding="utf-8")
             data = tomllib.loads(updated)
             self.assertEqual(data["model"], "regression-main")
@@ -64,23 +82,260 @@ class CodexConfigTest(unittest.TestCase):
                 self.assertEqual(data["memories"]["max_rollout_age_days"], 15)
                 self.assertEqual(data["mcp_servers"]["example"]["url"], "https://example.com/mcp")
                 self.assertIn("# keep-comment\n", updated)
-                self.assertEqual(config.with_suffix(".toml.bak").read_text(), original)
-            subprocess.run(command, env=env, capture_output=True, text=True, check=True)
+            backup = config.with_suffix(".toml.bak")
+            self.assertEqual(backup.read_text(encoding="utf-8"), original)
+            before = (config.stat().st_ino, backup.stat().st_ino)
+            second = self._configure(directory, **CONFIG_ENV)
+            self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual(config.read_text(encoding="utf-8"), updated)
+            self.assertEqual(backup.read_text(encoding="utf-8"), original)
+            self.assertEqual((config.stat().st_ino, backup.stat().st_ino), before)
 
     def _run(self, original: str, **overrides: str) -> tuple[subprocess.CompletedProcess[str], str]:
-        """以默认配置叠加 overrides 运行一次，返回进程结果与更新后的配置文本。"""
+        """在已有文件上执行一次配置更新。"""
         with tempfile.TemporaryDirectory(prefix="ai-tools-config-test-") as directory:
             config = Path(directory) / "config.toml"
             config.write_text(original, encoding="utf-8")
-            env = {**os.environ, **CONFIG_ENV, **overrides, "CODEX_HOME": directory}
-            command = ["bash", "-c", 'source "$1"; configure_codex_base', "test", str(INSTALLER)]
-            result = subprocess.run(command, env=env, capture_output=True, text=True)
+            result = self._configure(directory, **overrides)
             return result, config.read_text(encoding="utf-8")
 
     def test_empty_config(self) -> None:
         """空配置仍能生成有效且可重复更新的 TOML。"""
         self._check_config("")
+
+    def test_standalone_installer(self) -> None:
+        """脱离仓库时按安装脚本的位置查找辅助程序，不依赖当前工作目录。"""
+        with tempfile.TemporaryDirectory() as directory:
+            scripts = Path(directory) / "AI tools"
+            scripts.mkdir()
+            installer = scripts / INSTALLER.name
+            installer.write_bytes(INSTALLER.read_bytes())
+            (scripts / HELPER.name).write_bytes(HELPER.read_bytes())
+            result = self._configure(
+                directory, installer=installer, CODEX_HOME="-custom home", CODEX_MODEL="standalone",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            config = Path(directory) / "-custom home/config.toml"
+            self.assertEqual(tomllib.loads(config.read_text())["model"], "standalone")
+
+    def test_missing_helper_stops_before_install(self) -> None:
+        """独立运行缺少辅助程序时，在调用安装命令之前给出缺失路径。"""
+        with tempfile.TemporaryDirectory() as directory:
+            installer = Path(directory) / INSTALLER.name
+            installer.write_bytes(INSTALLER.read_bytes())
+            # 即使预检失效，测试进程也找不到 sudo、APT 或 npm。
+            commands = Path(directory) / "bin"
+            commands.mkdir()
+            (commands / "dirname").symlink_to("/usr/bin/dirname")
+            result = subprocess.run(
+                ["/bin/bash", str(installer)], cwd=directory,
+                env={"PATH": str(commands), "HOME": directory},
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(str(installer.with_name(HELPER.name)), result.stderr)
+            self.assertCountEqual(Path(directory).iterdir(), [installer, commands])
+
+    def test_first_install(self) -> None:
+        """初装使用约定的默认值，新文件仅当前用户可读写。"""
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.toml"
+            result = self._configure(directory)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("added top-level: model model_reasoning_effort", result.stdout)
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(config.with_suffix(".toml.bak").exists())
+            data = tomllib.loads(config.read_text(encoding="utf-8"))
+        self.assertEqual(data["model"], "gpt-6.3-astra")
+        self.assertEqual(data["model_reasoning_effort"], "high")
+        self.assertEqual(data["service_tier"], "default")
+        self.assertEqual(data["approval_policy"], "never")
+        self.assertEqual(data["sandbox_mode"], "danger-full-access")
+        self.assertIs(data["sandbox_workspace_write"]["network_access"], True)
+        self.assertEqual(data["features"], {"multi_agent": True, "memories": True})
+        self.assertEqual(data["agents"], {
+            "enabled": True,
+            "max_concurrent_threads_per_session": 6,
+            "default_subagent_model": "gpt-6.3-astra",
+            "default_subagent_reasoning_effort": "medium",
+            "interrupt_message": True,
+        })
+        self.assertNotIn("memories", data)
+
+    def test_reinstall_preserves_existing_settings(self) -> None:
+        """已有值（包括 false）优先于初装默认值，空环境变量不触发覆盖。"""
+        original = """model = 'custom-main' # keep
+model_reasoning_effort = "persistent"
+service_tier = "priority"
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+[sandbox_workspace_write]
+network_access = false
+[features]
+multi_agent = false
+memories = false
+[agents]
+enabled = false
+max_concurrent_threads_per_session = 2
+default_subagent_model = "custom-subagent"
+default_subagent_reasoning_effort = "low"
+interrupt_message = false
+"""
+        result, updated = self._run(original, CODEX_MODEL="", CODEX_SANDBOX="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(updated, original)
+
+        result, updated = self._run(original, CODEX_SUBAGENT_MODEL="different")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(updated, original.replace('"custom-subagent"', '"different"'))
+
+    def test_migrate_legacy_keys(self) -> None:
+        """旧键保留原值，已有新键时以新键为准。"""
+        for both in (False, True):
+            with self.subTest(both=both):
+                original = 'network_access = "disabled"\n[agents]\nmax_threads = 3\n'
+                if both:
+                    original += (
+                        "max_concurrent_threads_per_session = 2\n"
+                        "[sandbox_workspace_write]\nnetwork_access = true\n"
+                    )
+                result, updated = self._run(original)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                data = tomllib.loads(updated)
+                self.assertNotIn("network_access", data)
+                self.assertIs(data["sandbox_workspace_write"]["network_access"], both)
+                self.assertNotIn("max_threads", data["agents"])
+                threads = data["agents"]["max_concurrent_threads_per_session"]
+                self.assertEqual(threads, 2 if both else 3)
+
+    def test_dotted_and_inline_tables(self) -> None:
+        """补齐点分键和行内表，不重复声明表或覆盖自定义角色。"""
+        original = (
+            '"features".memories = false\n'
+            "sandbox_workspace_write.network_access = false\n"
+            'agents = { max_threads = 2, review = { description = "a, b }" } } # roles\n'
+            "[mcp_servers.example]\n"
+            'args = [\n  "features.memories",\n  "[agents]",\n]\n'
+        )
+        result, updated = self._run(original, CODEX_NETWORK="enabled")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = tomllib.loads(updated)
+        self.assertEqual(data["features"], {"memories": False, "multi_agent": True})
+        self.assertIs(data["sandbox_workspace_write"]["network_access"], True)
+        self.assertEqual(data["agents"]["review"], {"description": "a, b }"})
+        self.assertEqual(data["agents"]["max_concurrent_threads_per_session"], 2)
+        self.assertNotIn("max_threads", data["agents"])
+        self.assertIn("# roles", updated)
+        self.assertTrue(updated.endswith(original[original.index("[mcp_servers.example]"):]))
+        result, again = self._run(updated)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(again, updated)
+
+    def test_successive_backups(self) -> None:
+        """每次实际变更保留独立备份，配置和备份维持原权限。"""
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.toml"
+            original = b'model = "original"\r\n# preserve\r\n'
+            config.write_bytes(original)
+            config.chmod(0o640)
+            first = self._configure(directory, CODEX_MODEL="one")
+            self.assertEqual(first.returncode, 0, first.stderr)
+            previous = config.read_bytes()
+            self.assertNotIn(b"\n", previous.replace(b"\r\n", b""))
+            second = self._configure(directory, CODEX_MODEL="two")
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertEqual(config.with_suffix(".toml.bak").read_bytes(), original)
+            self.assertEqual(config.with_suffix(".toml.bak.1").read_bytes(), previous)
+            self.assertEqual(tomllib.loads(config.read_text())["model"], "two")
+            for path in Path(directory).iterdir():
+                self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+
+    def test_multiline_instructions(self) -> None:
+        """多行字符串里的键名和表头只是指令内容。"""
+        for quote in ('"""', "'''"):
+            with self.subTest(quote=quote):
+                instructions = (
+                    f"developer_instructions = {quote}\n"
+                    'model = "example"\n[Scope]\n[agents]\nenabled = true\n'
+                    f"{quote}\n"
+                )
+                original = instructions + 'model = "old" # main\n[features]\nmemories = false\n'
+                result, updated = self._run(
+                    original, CODEX_MODEL="new", CODEX_AGENTS_ENABLED="disabled",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(instructions, updated)
+                self.assertIn("# main", updated)
+                data = tomllib.loads(updated)
+                self.assertEqual(data["model"], "new")
+                self.assertIs(data["features"]["memories"], False)
+                self.assertIs(data["agents"]["enabled"], False)
+
+    def test_invalid_options(self) -> None:
+        """枚举必须整项匹配，非法参数不应改动已有文件。"""
+        original = 'model = "preserve"\n'
+        for key, value in (
+            ("CODEX_APPROVAL", "on-request never"),
+            ("CODEX_SANDBOX", "read-only workspace-write"),
+            ("CODEX_REASONING", "low medium"),
+            ("CODEX_SUBAGENT_REASONING", "high xhigh"),
+            ("CODEX_SERVICE_TIER", "priority flex"),
+            ("CODEX_SERVICE_TIER", "ultrafast"),
+            ("CODEX_AGENTS_MAX_THREADS", "0"),
+            ("CODEX_AGENTS_MAX_THREADS", str(2**63)),
+            ("CODEX_MEMORIES", "off"),
+            ("CODEX_MODEL", 'bad"model'),
+        ):
+            with self.subTest(key=key, value=value):
+                result, updated = self._run(original, **{key: value})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Invalid {key}", result.stderr)
+                self.assertEqual(updated, original)
+
+    def test_preserves_files_on_failure(self) -> None:
+        """解析失败、写入超限或备份目标异常都不覆盖原文件或旧备份。"""
+        for failure in ("parse", "write", "backup"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                config = Path(directory) / "config.toml"
+                backup = config.with_suffix(".toml.bak")
+                original = "model = [" if failure == "parse" else 'model = "old"\n'
+                config.write_text(original, encoding="utf-8")
+                if failure == "backup":
+                    backup.mkdir()
+                else:
+                    backup.write_bytes(b"older")
+                if failure == "write":
+                    # 子进程限制为 32 KiB，真实写入时触发 EFBIG。
+                    result = self._configure(
+                        directory, setup="trap '' XFSZ; ulimit -f 32", CODEX_MODEL="x" * 40000,
+                    )
+                else:
+                    result = self._configure(directory)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(config.read_text(encoding="utf-8"), original)
+                if failure == "backup":
+                    self.assertEqual(list(backup.iterdir()), [])
+                else:
+                    self.assertEqual(backup.read_bytes(), b"older")
+                self.assertCountEqual(Path(directory).iterdir(), [config, backup])
+
+    def test_rejects_symlinks(self) -> None:
+        """配置和备份都不能通过符号链接覆盖其他文件。"""
+        for name in ("config.toml", "config.toml.bak"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / "target"
+                target.write_bytes(b"# preserve\n")
+                link = Path(directory) / name
+                link.symlink_to(target)
+                config = Path(directory) / "config.toml"
+                if config != link:
+                    config.write_bytes(b"# original\n")
+                original = config.read_bytes()
+                result = self._configure(directory)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(target.read_bytes(), b"# preserve\n")
+                self.assertEqual(config.read_bytes(), original)
 
     def test_memory_models_unset(self) -> None:
         """未设置记忆模型时不创建 [memories] 表，已有的记忆配置保持不变。"""
@@ -100,9 +355,13 @@ class CodexConfigTest(unittest.TestCase):
 
     def test_memory_model_partial(self) -> None:
         """只设置一个记忆模型时只写入该键。"""
-        result, updated = self._run("", CODEX_EXTRACT_MODEL="", CODEX_CONSOLIDATION_MODEL="only-consolidation")
+        result, updated = self._run(
+            "", CODEX_EXTRACT_MODEL="", CODEX_CONSOLIDATION_MODEL="only-consolidation",
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(tomllib.loads(updated)["memories"], {"consolidation_model": "only-consolidation"})
+        self.assertEqual(
+            tomllib.loads(updated)["memories"], {"consolidation_model": "only-consolidation"},
+        )
 
     def test_service_tier_choices(self) -> None:
         """服务等级接受 default/priority/flex 与旧写法 fast，拒绝其他值。"""
@@ -117,7 +376,7 @@ class CodexConfigTest(unittest.TestCase):
         self.assertEqual(updated, "")
 
     def test_reasoning_choices(self) -> None:
-        """推理强度拒绝已无模型支持的 none 与 minimal，接受 low 至 ultra。"""
+        """拒绝 none 与 minimal，主、子模型可显式设置 persistent。"""
         for name in ("CODEX_REASONING", "CODEX_SUBAGENT_REASONING"):
             for effort in ("none", "minimal"):
                 with self.subTest(name=name, effort=effort):
@@ -125,10 +384,15 @@ class CodexConfigTest(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(f"Invalid {name}", result.stderr)
                     self.assertEqual(updated, "")
-        for effort in ("low", "medium", "high", "xhigh", "max", "ultra"):
+        for effort in ("low", "medium", "high", "xhigh", "max", "ultra", "persistent"):
             with self.subTest(effort=effort):
-                result, _ = self._run("", CODEX_REASONING=effort)
+                result, updated = self._run(
+                    "", CODEX_REASONING=effort, CODEX_SUBAGENT_REASONING=effort,
+                )
                 self.assertEqual(result.returncode, 0, result.stderr)
+                data = tomllib.loads(updated)
+                self.assertEqual(data["model_reasoning_effort"], effort)
+                self.assertEqual(data["agents"]["default_subagent_reasoning_effort"], effort)
 
     def test_key_spellings(self) -> None:
         """三种键名写法和并发数旧别名均能原位更新。"""
