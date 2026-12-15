@@ -262,6 +262,7 @@ Extras 脚本安装常用拓展程序：
 - **curl** — 命令行 HTTP 客户端（apt）
 - **wget** — 命令行下载工具（apt）
 - **Pinta** — 轻量图像编辑器（Flatpak）
+- **CloudCompare** — 3D 点云与网格查看、处理工具（Flatpak；Flathub 仅提供 x86_64 构建，其他架构自动跳过）
 - **Mission Center / Loupe** — 现代系统资源监控器与图片查看器（Flatpak）
 
 Extras 会将 `scripts/helpers/system_status.py` 安装到

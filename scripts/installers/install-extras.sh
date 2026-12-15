@@ -12,7 +12,7 @@ readonly ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck disable=SC1091
 . "$ROOT_DIR/scripts/lib/common.sh"
 
-readonly SETUP_STEP_TOTAL=11
+readonly SETUP_STEP_TOTAL=12
 # 固定默认版本以便重复安装；可通过环境变量选择其他官方发布版本。
 readonly TABBY_VERSION="${TABBY_VERSION:-1.0.235}"
 # 是否允许普通用户读取 RAPL 能量计数以显示 CPU 功耗（1 开启，0 跳过）；
@@ -141,6 +141,15 @@ install_tabby() (
     sudo apt-get install -y "$deb"
 )
 
+# 点云与网格处理工具；Flathub 版本比 Ubuntu 软件源更新，但只发布 x86_64 构建。
+install_cloudcompare() {
+    if [ "$(flatpak --default-arch)" != "x86_64" ]; then
+        echo "  Flathub has no CloudCompare build for $(flatpak --default-arch); skipping."
+        return
+    fi
+    flatpak install -y flathub org.cloudcompare.CloudCompare
+}
+
 # 内核不支持该参数或当前值已是目标值时跳过；仅在需要变更时写入持久配置并立即应用
 apply_sysctl() {
     local key="$1"
@@ -229,15 +238,19 @@ flatpak install -y flathub \
     org.gnome.Loupe \
     com.github.PintaProject.Pinta
 
+# Flathub 仅提供 x86_64 构建的 CloudCompare，其他架构跳过而不中断安装
+print_step 9 "Installing CloudCompare"
+install_cloudcompare
+
 # bubblewrap 和 Flatpak 依赖非特权用户命名空间，需启用并解除 AppArmor 对其的限制
-print_step 9 "Configuring unprivileged user namespaces"
+print_step 10 "Configuring unprivileged user namespaces"
 apply_sysctl kernel.unprivileged_userns_clone 1 /etc/sysctl.d/99-userns.conf
 apply_sysctl kernel.apparmor_restrict_unprivileged_userns 0 /etc/sysctl.d/99-apparmor-userns.conf
 
-print_step 10 "Configuring CPU power readings for the status indicator"
+print_step 11 "Configuring CPU power readings for the status indicator"
 configure_rapl_permissions
 
-print_step 11 "Checking installed extras"
+print_step 12 "Checking installed extras"
 printf '  %-24s %s\n' "bubblewrap" "$(check_pkg bubblewrap)"
 printf '  %-24s %s\n' "flatpak" "$(check_pkg flatpak)"
 printf '  %-24s %s\n' "curl" "$(check_pkg curl)"
@@ -265,6 +278,7 @@ printf '  %-24s %s\n' "GNOME Ext. Manager" "$(check_pkg gnome-shell-extension-ma
 printf '  %-24s %s\n' "Mission Center" "$(check_fp io.missioncenter.MissionCenter)"
 printf '  %-24s %s\n' "Loupe" "$(check_fp org.gnome.Loupe)"
 printf '  %-24s %s\n' "Pinta" "$(check_fp com.github.PintaProject.Pinta)"
+printf '  %-24s %s\n' "CloudCompare" "$(check_fp org.cloudcompare.CloudCompare)"
 
 echo
 echo "======================================"
