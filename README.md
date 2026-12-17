@@ -14,6 +14,7 @@
 │   ├── installers/               # 各组件安装入口
 │   │   ├── install-ai-tools.sh
 │   │   ├── install-cpp.sh
+│   │   ├── install-design-libs.sh
 │   │   ├── install-docker.sh
 │   │   ├── install-extras.sh
 │   │   ├── install-fcitx5-rime.sh
@@ -81,6 +82,7 @@
 ./setup.sh mirrors
 ./setup.sh git
 ./setup.sh npm
+./setup.sh design-libs
 ./setup.sh fcitx5-rime
 ./setup.sh fonts
 ./setup.sh zsh
@@ -105,7 +107,7 @@ Rime 自身的 Shift 中英文切换设置不变；输入法分组与其他行�
 
 统一入口会将组件名之后的参数原样传递给对应安装器。运行
 `./setup.sh help` 可查看完整帮助。不指定组件时会按开发环境优先的顺序安装全部组件：
-Mirrors、Git、Fonts、Zsh、Node.js/npm、AI Tools、Rust、Ruby、C/C++、Docker、Python、Python Tools（Miniconda/uv）、Hugging Face、Simulators、Extras、Fcitx 5 Rime。Mirrors
+Mirrors、Git、Fonts、Zsh、Node.js/npm、AI Tools、Design Libs、Rust、Ruby、C/C++、Docker、Python、Python Tools（Miniconda/uv）、Hugging Face、Simulators、Extras、Fcitx 5 Rime。Mirrors
 排在最前，使后续组件的包下载直接走国内镜像；由于 Zsh 脚本会生成 `~/.zshrc`，它会在
 Node.js、Rust、Ruby、C/C++ 和 Python Tools 之前运行，避免后续写入的 Shell 配置被覆盖。Rust 会在
 Ruby 之前安装，Ruby 构建时会优先加载 rustup 管理的 Cargo 环境。`all` 模式会先统一运行一次
@@ -373,6 +375,14 @@ Python 脚本通过 APT 安装系统 Python 与常用开发包，可运行 `./se
 
 Node.js/npm 脚本会通过 NodeSource 源安装 Node.js 与 npm，并全局安装前端工具链
 （pnpm、yarn、typescript、eslint、prettier），同时通过 GitHub 官方 apt 源安装 `gh`（GitHub CLI）。
+
+设计用色彩库由独立的 `design-libs` 组件安装（别名 `design`），需先装好 `npm` 组件，
+可用 `--skip design-libs` 跳过。脚本通过 npm 全局安装
+[Radix Colors](https://www.radix-ui.com/colors)（`@radix-ui/colors`，色板）、
+[Leonardo](https://leonardocolor.io)（`@adobe/leonardo-contrast-colors`，按目标对比度生成配色）
+和 [Color.js](https://colorjs.io)（`colorjs.io`，色彩空间转换与色差计算），重复运行会升级到最新版本。
+它们都没有命令行入口，文件位于 `$(npm root -g)/<包名>`；全局安装便于查阅和本地引用，
+项目中使用仍应执行 `npm install <包名>` 加入依赖。
 
 AI 工具由独立的 `ai-tools` 组件安装，需先装好 `npm` 组件。脚本依次安装基础依赖、
 Codex/ast-grep、Claude Code 和 OpenCode，再配置 Codex、注册 MCP、安装 CC Switch 并验证环境。

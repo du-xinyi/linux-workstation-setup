@@ -20,6 +20,7 @@ readonly COMPONENT_TABLE=(
     "zsh|install-zsh.sh||1|Install and configure Zsh, Oh My Zsh, and plugins"
     "npm|install-nodejs.sh||1|Install Node.js, npm, gh, and common frontend CLI tools"
     "ai-tools|install-ai-tools.sh||1|Install Codex, Claude Code, OpenCode, ast-grep, CC Switch, and MCP servers"
+    "design-libs|install-design-libs.sh|design|0|Install design color libraries (Radix Colors, Leonardo, Color.js) using npm"
     "rust|install-rust.sh||0|Install Rust using the official rustup installer"
     "ruby|install-ruby.sh||1|Install Ruby using rbenv and ruby-build"
     "cpp|install-cpp.sh|cxx c++|1|Install C/C++ toolchains, cross compilers, and common libraries"
