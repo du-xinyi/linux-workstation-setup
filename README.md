@@ -157,6 +157,13 @@ Zsh 脚本安装 Oh My Zsh 和语法高亮插件，并生成基础 Shell 与历�
 `conda` 提供 Tab 补全（子命令、环境名、包名）。该插件在 `conda init` 注册的
 `conda` 函数上同样生效；conda 未安装时仅在按 Tab 时返回空，不影响 Shell 启动。
 
+Zsh 组件同时安装 [ShellCheck](https://www.shellcheck.net)，用于检查 sh/bash 脚本（不支持 Zsh 语法）。
+本地可按 CI 规则检查本仓库：
+
+```bash
+shellcheck -x -S error setup.sh scripts/lib/*.sh scripts/installers/*.sh vendor/download-installers.sh
+```
+
 `install-python-tools.sh` 安装 Miniconda 和 uv，统一入口为 `./setup.sh python-tools`。
 保留 `miniconda`、`conda` 作为组件别名，也支持在 `--skip` 中使用这些别名。
 脚本会在 Miniconda 安装成功后设置 `auto_activate: false`，避免启动

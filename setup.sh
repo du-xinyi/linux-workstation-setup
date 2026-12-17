@@ -17,7 +17,7 @@ readonly COMPONENT_TABLE=(
     "mirrors|install-mirrors.sh|mirror apt-mirror|0|Configure Tsinghua TUNA mirrors for apt/pip/uv/conda"
     "git|install-git.sh||1|Install Git with HTTPS and SSH support"
     "fonts|install-fonts.sh||1|Install common Latin, programming, CJK, and Emoji fonts"
-    "zsh|install-zsh.sh||1|Install and configure Zsh, Oh My Zsh, and plugins"
+    "zsh|install-zsh.sh||1|Install and configure Zsh, Oh My Zsh, plugins, and ShellCheck"
     "npm|install-nodejs.sh||1|Install Node.js, npm, gh, and common frontend CLI tools"
     "ai-tools|install-ai-tools.sh||1|Install Codex, Claude Code, OpenCode, ast-grep, CC Switch, and MCP servers"
     "design-libs|install-design-libs.sh|design|0|Install design color libraries (Radix Colors, Leonardo, Color.js) using npm"

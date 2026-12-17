@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# 安装 Zsh、Oh My Zsh 与插件，验证新配置后替换当前用户的 .zshrc。
+# 安装 Zsh、Oh My Zsh 与插件及 ShellCheck，验证新配置后替换当前用户的 .zshrc。
 # 此脚本生成整份配置，应在其他组件追加 Shell 配置之前运行。
 
 set -Eeuo pipefail
@@ -31,8 +31,9 @@ require_sudo
 
 apt_get_update_step 1
 
-print_step 2 "Installing Zsh and dependencies"
-sudo apt-get install -y zsh git
+print_step 2 "Installing Zsh, ShellCheck, and dependencies"
+# ShellCheck 只检查 sh/bash 脚本，不支持 Zsh 语法
+sudo apt-get install -y zsh git shellcheck
 
 readonly ZSH_BIN="$(command -v zsh)"
 if [ -z "$ZSH_BIN" ] || [ ! -x "$ZSH_BIN" ]; then
@@ -154,6 +155,7 @@ if [ "$configured_login_shell" != "$ZSH_BIN" ]; then
 fi
 
 printf '  %-16s %s\n' "Zsh" "$(zsh --version)"
+printf '  %-16s %s\n' "ShellCheck" "$(shellcheck --version | sed -n 's/^version: //p')"
 printf '  %-16s %s\n' "Oh My Zsh" "$ZSH_DIR"
 printf '  %-16s %s\n' "Config" "$ZSHRC"
 printf '  %-16s %s\n' "Default shell" "$configured_login_shell"
