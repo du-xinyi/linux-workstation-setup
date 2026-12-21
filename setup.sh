@@ -30,6 +30,7 @@ readonly COMPONENT_TABLE=(
     "hugging-face|install-hugging-face.sh|huggingface hf|0|Install Hugging Face CLI (hf) using uv"
     "simulators|install-simulators.sh|mujoco|1|Install and configure simulators (currently MuJoCo)"
     "extras|install-extras.sh||1|Install extra desktop applications"
+    "hardware-test|install-hardware-test.sh|stress ras|1|Install stress test and diagnostic tools and enable rasdaemon"
     "fcitx5-rime|install-fcitx5-rime.sh|rime|1|Install Fcitx 5, Rime, and Rime Ice"
 )
 

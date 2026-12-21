@@ -19,6 +19,7 @@
 │   │   ├── install-extras.sh
 │   │   ├── install-fcitx5-rime.sh
 │   │   ├── install-fonts.sh
+│   │   ├── install-hardware-test.sh
 │   │   ├── install-git.sh
 │   │   ├── install-hugging-face.sh
 │   │   ├── install-mirrors.sh
@@ -94,6 +95,7 @@
 ./setup.sh python-tools
 ./setup.sh hugging-face
 ./setup.sh extras
+./setup.sh hardware-test
 ```
 
 Fcitx 5 安装脚本会清空框架层的启用/禁用、临时切换、输入法轮换和分组切换快捷键。
@@ -107,7 +109,7 @@ Rime 自身的 Shift 中英文切换设置不变；输入法分组与其他行�
 
 统一入口会将组件名之后的参数原样传递给对应安装器。运行
 `./setup.sh help` 可查看完整帮助。不指定组件时会按开发环境优先的顺序安装全部组件：
-Mirrors、Git、Fonts、Zsh、Node.js/npm、AI Tools、Design Libs、Rust、Ruby、C/C++、Docker、Python、Python Tools（Miniconda/uv）、Hugging Face、Simulators、Extras、Fcitx 5 Rime。Mirrors
+Mirrors、Git、Fonts、Zsh、Node.js/npm、AI Tools、Design Libs、Rust、Ruby、C/C++、Docker、Python、Python Tools（Miniconda/uv）、Hugging Face、Simulators、Extras、Hardware Test、Fcitx 5 Rime。Mirrors
 排在最前，使后续组件的包下载直接走国内镜像；由于 Zsh 脚本会生成 `~/.zshrc`，它会在
 Node.js、Rust、Ruby、C/C++ 和 Python Tools 之前运行，避免后续写入的 Shell 配置被覆盖。Rust 会在
 Ruby 之前安装，Ruby 构建时会优先加载 rustup 管理的 Cargo 环境。`all` 模式会先统一运行一次
@@ -304,6 +306,28 @@ EXTRAS_RAPL_READABLE=0 ./setup.sh extras
 
 ```bash
 /usr/bin/python3 ~/.local/lib/indicator-sysmonitor/system_status.py
+```
+
+Hardware Test 由独立的 `hardware-test` 组件安装（别名 `stress`、`ras`），可用 `--skip hardware-test` 跳过。
+脚本通过 APT 安装以下工具，并启用 `rasdaemon.service`；不会自动运行任何压测：
+
+- **stressapptest** — 内存与总线压测，适合暴露内存和内存控制器的不稳定
+- **stress-ng** — CPU、内存、缓存、IO 等综合压力测试
+- **memtester** — 在运行中的系统内检测内存
+- **fio** — 磁盘性能测试
+- **rasdaemon** — 记录 ECC 内存错误（EDAC）、CPU 机器检查异常（MCE）等硬件错误
+
+`mcelog` 在新版 Ubuntu 中已由 rasdaemon 取代，`edac-utils` 的功能由 `ras-mc-ctl` 覆盖，均不安装。
+`lm-sensors`、`smartmontools`、`nvme-cli` 已由 Extras 安装。没有 ECC 内存或 EDAC 驱动未加载时，
+`ras-mc-ctl --status` 会报告驱动未加载，属于正常情况，MCE 等错误仍会记录。
+未以 systemd 启动的环境（如容器）会跳过启用服务。
+
+```bash
+./setup.sh hardware-test
+stressapptest -s 3600 -M 8192        # 压测 8 GiB 内存 1 小时，结尾输出 PASS/FAIL
+stress-ng --cpu 0 --vm 2 -t 10m      # 所有 CPU 核心加 2 个内存进程，压测 10 分钟
+sudo ras-mc-ctl --summary            # 查看已记录的硬件错误汇总
+sudo ras-mc-ctl --errors             # 查看错误明细
 ```
 
 Ruby 脚本通过 Git 安装 rbenv 和 ruby-build，默认自动选择 Ruby 3.4 维护分支
