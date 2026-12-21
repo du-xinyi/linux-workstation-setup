@@ -37,7 +37,6 @@ _OPTIONS = {
         "network_access": ("CODEX_NETWORK", bool),
     },
     "features": {
-        "multi_agent": ("CODEX_MULTI_AGENT", bool),
         "memories": ("CODEX_MEMORIES", bool),
     },
     "agents": {
@@ -131,6 +130,11 @@ def _merge(config: dict, defaults: dict) -> dict[str, dict]:
 
     migrate("", "network_access", "sandbox_workspace_write", "network_access", "CODEX_NETWORK")
     migrate("agents", "max_threads", "agents", _THREADS, "CODEX_AGENTS_MAX_THREADS")
+    # 旧模板显式开启的 V1 回退已是默认行为。保留 false，避免重新启用用户关闭的回退。
+    if "features" in config and table("features").get("multi_agent") is True:
+        del config["features"]["multi_agent"]
+        changes.setdefault("features", {})["multi_agent"] = None
+
     for section, options in _OPTIONS.items():
         fallback = defaults.get(section, {}) if section else defaults
         for key, (name, kind) in options.items():

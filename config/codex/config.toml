@@ -17,8 +17,7 @@ sandbox_mode = "danger-full-access" # read-only / workspace-write / danger-full-
 network_access = true  # 仅在 workspace-write 下控制网络访问
 
 [features]
-multi_agent = true  # 多代理协作工具
-memories = true     # 记忆功能
+memories = true  # 记忆功能
 
 [agents]
 enabled = true  # 启用子代理

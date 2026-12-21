@@ -444,7 +444,6 @@ CC Switch 需要 glibc 2.35+ 和 WebKitGTK 4.1（如 Ubuntu 22.04+ / Debian 12+�
 | `approval_policy` | `CODEX_APPROVAL` |
 | `sandbox_mode` | `CODEX_SANDBOX` |
 | `sandbox_workspace_write.network_access` | `CODEX_NETWORK` |
-| `features.multi_agent` | `CODEX_MULTI_AGENT` |
 | `features.memories` | `CODEX_MEMORIES` |
 | `agents.enabled` | `CODEX_AGENTS_ENABLED` |
 | `agents.max_concurrent_threads_per_session` | `CODEX_AGENTS_MAX_THREADS` |
@@ -464,6 +463,9 @@ CODEX_APPROVAL=on-request CODEX_SANDBOX=workspace-write ./setup.sh ai-tools
 顶层 `network_access` 会迁移到 `[sandbox_workspace_write]`，只在 `workspace-write` 模式下生效。
 `[agents]` 里的 `max_threads` 会迁移为 `max_concurrent_threads_per_session`。
 新旧键同时存在时优先使用新键。自定义指令、代理角色和其他配置会保留。
+
+用 `agents.enabled` 或 `CODEX_AGENTS_ENABLED` 控制子代理。重装时，安装器会移除旧模板中的
+`features.multi_agent = true`，保留显式设置的 `false`，以免重新启用 V1 回退。
 
 脚本用系统 Python 的 `tomllib` 校验模板、原文件和合并结果。系统 Python 低于 3.11 时，
 独立检查需要 `python3-tomli`，安装器会通过 APT 补装。基础配置无变化时跳过写入和备份。

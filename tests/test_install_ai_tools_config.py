@@ -19,7 +19,6 @@ CONFIG_ENV = {
     "CODEX_APPROVAL": "on-request",
     "CODEX_SANDBOX": "workspace-write",
     "CODEX_NETWORK": "enabled",
-    "CODEX_MULTI_AGENT": "enabled",
     "CODEX_MEMORIES": "enabled",
     "CODEX_AGENTS_ENABLED": "enabled",
     "CODEX_AGENTS_MAX_THREADS": "4",
@@ -65,7 +64,7 @@ class CodexConfigTest(unittest.TestCase):
             self.assertEqual(data["sandbox_mode"], "workspace-write")
             self.assertNotIn("network_access", data)
             self.assertIs(data["sandbox_workspace_write"]["network_access"], True)
-            self.assertIs(data["features"]["multi_agent"], True)
+            self.assertNotIn("multi_agent", data["features"])
             self.assertIs(data["features"]["memories"], True)
             agents = data["agents"]
             self.assertIs(agents["enabled"], True)
@@ -94,7 +93,7 @@ class CodexConfigTest(unittest.TestCase):
 
     def _run(self, original: str, **overrides: str) -> tuple[subprocess.CompletedProcess[str], str]:
         """用独立测试数据验证合并规则，不依赖用户在仓库模板中选择的默认值。"""
-        template = 'model = "fixture"\n[features]\nmulti_agent = true\n[agents]\nenabled = true\n'
+        template = 'model = "fixture"\n[features]\nmemories = true\n[agents]\nenabled = true\n'
         with tempfile.TemporaryDirectory(prefix="ai-tools-config-test-") as directory:
             installer = self._standalone(directory, template)
             config = Path(directory) / "config.toml"
@@ -143,8 +142,8 @@ extract_model = "custom-extract"
 service_tier = "flex"
 [features]
 memories = false
-multi_agent = false
 [agents]
+enabled = false
 max_concurrent_threads_per_session = 5
 default_subagent_model = "template-subagent"
 """
@@ -167,7 +166,8 @@ trust_level = "trusted"
             data = tomllib.loads(config.read_text())
             self.assertEqual(data["model"], "local-model")
             self.assertEqual(data["service_tier"], "priority")
-            self.assertEqual(data["features"], {"memories": True, "multi_agent": False})
+            self.assertEqual(data["features"], {"memories": True})
+            self.assertIs(data["agents"]["enabled"], False)
             self.assertEqual(data["agents"]["max_concurrent_threads_per_session"], 2)
             self.assertEqual(data["agents"]["default_subagent_model"], "template-subagent")
             self.assertEqual(data["projects"], {"example": {"trust_level": "trusted"}})
@@ -298,6 +298,7 @@ interrupt_message = false
     def test_dotted_and_inline_tables(self) -> None:
         """补齐点分键和行内表，不重复声明表或覆盖自定义角色。"""
         original = (
+            '"features".multi_agent = true\n'
             '"features".memories = false\n'
             "sandbox_workspace_write.network_access = false\n"
             'agents = { max_threads = 2, review = { description = "a, b }" } } # roles\n'
@@ -307,7 +308,7 @@ interrupt_message = false
         result, updated = self._run(original, CODEX_NETWORK="enabled")
         self.assertEqual(result.returncode, 0, result.stderr)
         data = tomllib.loads(updated)
-        self.assertEqual(data["features"], {"memories": False, "multi_agent": True})
+        self.assertEqual(data["features"], {"memories": False})
         self.assertIs(data["sandbox_workspace_write"]["network_access"], True)
         self.assertEqual(data["agents"]["review"], {"description": "a, b }"})
         self.assertEqual(data["agents"]["max_concurrent_threads_per_session"], 2)
@@ -497,7 +498,7 @@ interrupt_message = false
 custom = "keep-root"
 
 [{q}features{q}]
-{q}multi_agent{q} = false
+{q}multi_agent{q} = true
 {q}memories{q} = false
 
 [{q}agents{q}]
