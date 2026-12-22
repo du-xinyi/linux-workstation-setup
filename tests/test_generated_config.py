@@ -91,6 +91,13 @@ class RimeTest(SandboxTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return {path.name: path.read_text(encoding="utf-8") for path in self.rime.iterdir()}
 
+    def test_existing_dictionaries_can_be_updated(self) -> None:
+        """使用 Plum 旧模式；默认的 rime-cli 拒绝覆盖以前安装的词库。"""
+        (self.home / ".local/share/plum/rime-install").write_text(
+            '[ "${plum_legacy:-}" = 1 ] || exit 1\necho "$1" >"$rime_dir/recipe"\n', encoding="utf-8",
+        )
+        self.assertEqual(self._install()["recipe"], "iDvel/rime-ice\n")
+
     def test_custom_settings_are_backed_up(self) -> None:
         """用户自己的 custom.yaml 先备份再替换。"""
         self.rime.mkdir(parents=True)

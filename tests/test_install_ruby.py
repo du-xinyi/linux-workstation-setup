@@ -1,4 +1,4 @@
-"""验证 rbenv 初始化只写入一次。"""
+"""验证 rbenv 初始化只写入一次，以及 Ruby 的构建选项。"""
 
 import unittest
 
@@ -31,6 +31,31 @@ class RbenvInitTest(SandboxTestCase):
         original = 'eval "$(rbenv init - zsh)"\n'
         (self.home / ".zshrc").write_text(original, encoding="utf-8")
         self.assertEqual(self._configure(), original)
+
+
+class InstallRubyTest(SandboxTestCase):
+    def _options(self, version: str, **env: str) -> str:
+        """返回安装指定版本时传给 ruby-build 的 configure 选项。"""
+        self.stub("rbenv", body='echo "$RUBY_CONFIGURE_OPTS"')
+        root = self.root / "rbenv"
+        (root / "bin").mkdir(parents=True, exist_ok=True)
+        (self.bin / "rbenv").replace(root / "bin/rbenv")
+        result = self.source("ruby", 'install_ruby "$1"', version, RBENV_ROOT=str(root), **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("rbenv ")[-1], f"rbenv install --skip-existing {version}")
+        return result.stdout.strip()
+
+    def test_release_does_not_use_existing_ruby(self) -> None:
+        """升级同系列版本时，不借用已安装的 Ruby 构建。"""
+        self.assertEqual(self._options("3.4.13"), "--with-baseruby=no")
+
+    def test_user_options_come_last(self) -> None:
+        self.assertEqual(
+            self._options("3.4.13", RUBY_CONFIGURE_OPTS="--disable-yjit"), "--with-baseruby=no --disable-yjit",
+        )
+
+    def test_dev_version_keeps_existing_ruby(self) -> None:
+        self.assertEqual(self._options("3.4-dev"), "")
 
 
 if __name__ == "__main__":

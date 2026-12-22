@@ -47,6 +47,19 @@ resolve_ruby_version() {
     printf '%s\n' "$version"
 }
 
+# 编译并安装指定版本，已安装时跳过。
+# 构建默认借用 PATH 中的 ruby。若它是同系列的 rbenv 版本，构建途中会误载刚编译出的同名 libruby，
+# 因找不到标准库而失败。正式版源码包无需已有的 Ruby，因此禁用；用户设置的选项在后，可以覆盖。
+install_ruby() {
+    local version="$1"
+    local configure_opts="${RUBY_CONFIGURE_OPTS:-}"
+    # -dev 等从 Git 构建的版本仍需要已有的 Ruby
+    if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        configure_opts="--with-baseruby=no${configure_opts:+ $configure_opts}"
+    fi
+    RUBY_CONFIGURE_OPTS="$configure_opts" "$RBENV_BIN" install --skip-existing "$version"
+}
+
 # 将 rbenv 初始化写入 Shell 配置；参数为 Shell 名称和配置文件，已有 rbenv init 时不重复添加。
 configure_rbenv_init() {
     local shell_name="$1"
@@ -142,7 +155,7 @@ if [ -r "$HOME/.cargo/env" ]; then
 fi
 ruby_version="$(resolve_ruby_version)"
 printf 'Selected Ruby: %s\n' "$ruby_version"
-"$RBENV_BIN" install --skip-existing "$ruby_version"
+install_ruby "$ruby_version"
 "$RBENV_BIN" global "$ruby_version"
 "$RBENV_BIN" rehash
 

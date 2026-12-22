@@ -124,7 +124,9 @@ print_step 5 "Preparing the Rime configuration directory"
 mkdir -p "$RIME_DIR"
 
 print_step 6 "Installing Rime Ice with Plum"
-rime_dir="$RIME_DIR" bash "$PLUM_DIR/rime-install" "$RIME_RECIPE"
+# Plum 2.0 默认改用 rime-cli，它拒绝覆盖不是由它安装的文件，会使已有词库无法更新。
+# plum_legacy=1 沿用原来的安装方式：更新有差异的词库文件，不改动 *.custom.yaml 和用户词典。
+plum_legacy=1 rime_dir="$RIME_DIR" bash "$PLUM_DIR/rime-install" "$RIME_RECIPE"
 
 print_step 7 "Writing Sichuan-accent fuzzy-pinyin settings"
 write_generated_config "$RIME_DIR/rime_ice.custom.yaml" <<'EOF'

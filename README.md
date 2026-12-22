@@ -109,6 +109,8 @@ Rime 自身的 Shift 中英文切换设置不变；输入法分组与其他行�
 重复安装会重新应用这些快捷键；当前会话已运行 fcitx5 时自动重载配置。
 Rime 目录中的 `rime_ice.custom.yaml`（模糊音）与 `default.custom.yaml`（方案与候选数）由脚本生成，
 在文件末尾追加的规则会在重复安装时保留；其他修改会先备份为 `.bak` 再替换。
+雾凇拼音通过 Plum 的旧模式（`plum_legacy=1`）安装，重复安装会直接更新词库和方案文件；
+Plum 2.0 默认的 `rime-cli` 会拒绝覆盖此前安装的文件。
 脚本保留 `im-config -n fcitx5`，同时在 `${XDG_CONFIG_HOME:-~/.config}/autostart/`
 写入 `org.fcitx.Fcitx5.desktop`，登录时执行 `/usr/bin/fcitx5 -d`。
 “启动应用程序”中可查看名为 **Fcitx 5** 的自启项；可注销后重新登录，
@@ -345,7 +347,8 @@ sudo ras-mc-ctl --errors             # 查看错误明细
 Ruby 脚本通过 Git 安装 rbenv 和 ruby-build，默认自动选择 Ruby 3.4 维护分支
 中的最新补丁版，并根据当前 Shell 写入 rbenv 初始化配置。可通过
 `RUBY_SERIES`、`RUBY_VERSION` 和 `RBENV_ROOT` 覆盖默认分支、Ruby 版本与安装
-目录。
+目录。正式版构建时默认使用 `--with-baseruby=no`，不借用已安装的 Ruby，避免升级同系列版本时失败；
+可通过 `RUBY_CONFIGURE_OPTS` 追加或覆盖编译选项。
 
 C/C++ 脚本安装一套完整的构建环境，覆盖 Linux 用户态（amd64/arm64/armhf/riscv64）与裸机/嵌入式（RISC-V、ARM Cortex-M）两类目标：
 
