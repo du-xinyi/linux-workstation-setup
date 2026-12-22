@@ -1,10 +1,12 @@
-"""验证 daemon.json 合并：只管理日志与镜像加速键，保留其他配置。"""
+"""验证 Docker 安装器的签名密钥校验、服务重启条件和 daemon.json 合并。"""
 
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+from sandbox import SandboxTestCase
 
 
 INSTALLER = Path(__file__).resolve().parents[1] / "scripts/installers/install-docker.sh"
@@ -91,6 +93,60 @@ class DaemonJsonMergeTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assertEqual(self.output, "")
+
+
+class SigningKeyTest(SandboxTestCase):
+    OFFICIAL = "9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+    SUBKEY = "D3306A018370199E527AE7997EA0A9C3F273FCD8"
+    OTHER = "0123456789ABCDEF0123456789ABCDEF01234567"
+
+    def _accepts(self, *keys: tuple[str, ...]) -> bool:
+        """每个参数是一把密钥的主密钥和子密钥指纹，按 gpg --with-colons 的格式输出。"""
+        lines = []
+        for primary, *subkeys in keys:
+            lines += ["pub:-:4096:1:::::::scESC::", f"fpr:::::::::{primary}:", "uid:-::::::::Docker Release::"]
+            for subkey in subkeys:
+                lines += ["sub:-:4096:1:::::::s::", f"fpr:::::::::{subkey}:"]
+        self.stub("gpg", body="cat <<'EOF'\n" + "\n".join(lines) + "\nEOF")
+        code = 'key_matches_fingerprint docker.asc "$DOCKER_KEY_FINGERPRINT" && echo accepted || echo rejected'
+        return self.source("docker", code).stdout == "accepted\n"
+
+    def test_official_key(self) -> None:
+        self.assertTrue(self._accepts((self.OFFICIAL, self.SUBKEY)))
+
+    def test_extra_key_is_rejected(self) -> None:
+        """APT 信任文件中的全部密钥，附带其他主密钥时即使包含官方密钥也要拒绝。"""
+        official, other = (self.OFFICIAL, self.SUBKEY), (self.OTHER,)
+        self.assertFalse(self._accepts(official, other))
+        self.assertFalse(self._accepts(other, official))
+
+    def test_wrong_or_unreadable_key_is_rejected(self) -> None:
+        """官方指纹只作为子密钥出现，或 gpg 没有输出时同样拒绝。"""
+        self.assertFalse(self._accepts((self.OTHER,)))
+        self.assertFalse(self._accepts((self.OTHER, self.OFFICIAL)))
+        self.assertFalse(self._accepts())
+
+
+class RestartTest(SandboxTestCase):
+    def _restarts(self, before: str, after: str, active: bool = True) -> bool:
+        """参数为安装前后的 docker-ce 版本以及服务是否在运行。"""
+        self.stub("systemctl", body=f"exit {0 if active else 3}")
+        self.stub("dpkg-query", body='echo "docker-ce installed $VERSION"')
+        code = 'state="$(VERSION="$1" docker_package_state)"; export VERSION="$2"; ensure_docker_running "$state"'
+        count = len(self.calls("sudo systemctl restart"))
+        result = self.source("docker", code, before, after)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.calls("sudo systemctl enable"))
+        return len(self.calls("sudo systemctl restart")) > count
+
+    def test_unchanged_packages_keep_containers_running(self) -> None:
+        """重复安装时软件包没有变化，重启会中断运行中的容器。"""
+        self.assertFalse(self._restarts("29.10.2", "29.10.2"))
+
+    def test_restarts_when_needed(self) -> None:
+        """升级后或服务未运行时仍需重启。"""
+        self.assertTrue(self._restarts("29.10.1", "29.10.2"))
+        self.assertTrue(self._restarts("29.10.2", "29.10.2", active=False))
 
 
 if __name__ == "__main__":

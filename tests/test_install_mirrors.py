@@ -1,9 +1,11 @@
-"""验证 APT 换源规则：官方域名替换为清华镜像，其他源文件保持不变。"""
+"""验证 APT 换源规则和写入用户目录的 pip、Conda 配置。"""
 
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+from sandbox import SandboxTestCase
 
 
 INSTALLER = Path(__file__).resolve().parents[1] / "scripts/installers/install-mirrors.sh"
@@ -97,6 +99,34 @@ class AptMirrorTest(unittest.TestCase):
         })
         lines = {line.split()[-1].rsplit("/", 1)[-1]: line.split()[0] for line in output.splitlines()}
         self.assertEqual(lines, {"ubuntu.sources": "updated", "nodesource.list": "unchanged"})
+
+
+class UserConfigTest(SandboxTestCase):
+    def test_conda_uses_current_key(self) -> None:
+        """只写入 auto_activate。与旧名 auto_activate_base 并存时 conda 会拒绝运行。"""
+        result = self.source("mirrors", "configure_conda")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        condarc = (self.home / ".condarc").read_text(encoding="utf-8")
+        self.assertIn("auto_activate: false\n", condarc)
+        self.assertNotIn("auto_activate_base", condarc)
+
+    def test_pip_verifies_certificates(self) -> None:
+        """trusted-host 会关闭证书校验，镜像站证书有效，不应设置。"""
+        self.stub("pip")
+        result = self.source("mirrors", "configure_pip")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (self.home / ".config/pip/pip.conf").read_text(encoding="utf-8"),
+            "[global]\nindex-url = https://pypi.tuna.tsinghua.edu.cn/simple\n",
+        )
+
+    def test_pip_follows_xdg_config_home(self) -> None:
+        """设置 XDG_CONFIG_HOME 后 pip 不再读取 ~/.config。"""
+        self.stub("pip")
+        result = self.source("mirrors", "configure_pip", XDG_CONFIG_HOME=str(self.root / "xdg"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / "xdg/pip/pip.conf").is_file())
+        self.assertFalse((self.home / ".config").exists())
 
 
 if __name__ == "__main__":
