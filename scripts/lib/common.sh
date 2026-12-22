@@ -9,3 +9,5 @@
 . "$(dirname -- "${BASH_SOURCE[0]}")/apt.sh"
 # shellcheck source=scripts/lib/shell.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/shell.sh"
+# shellcheck source=scripts/lib/files.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/files.sh"

@@ -14,34 +14,35 @@ readonly RUSTUP_URL="${RUSTUP_URL:-https://sh.rustup.rs}"
 readonly MINICONDA_URL="${MINICONDA_URL:-https://repo.anaconda.com/miniconda/$MINICONDA_FILE}"
 readonly RUSTUP_INSTALLER="$VENDOR_DIR/rustup-init.sh"
 readonly MINICONDA_INSTALLER="$VENDOR_DIR/$MINICONDA_FILE"
-targets=("$@")
 
-download_file() {
-    local url="$1"
-    local destination="$2"
-    local tmp
+# 不传参数等价于 all
+targets=()
+for target in "${@:-all}"; do
+    case "$target" in
+        all) targets+=(rust miniconda) ;;
+        *)   targets+=("$target") ;;
+    esac
+done
+
+# 下载完成后再替换目标文件；在子 shell 中运行，失败时由 EXIT trap 清理临时文件。
+download_file() (
+    url="$1"
+    destination="$2"
 
     tmp="$(mktemp "${destination}.tmp.XXXXXX")"
+    trap 'rm -f -- "$tmp"' EXIT
     curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 -o "$tmp" "$url"
     chmod 755 "$tmp"
     mv -f "$tmp" "$destination"
-}
+)
 
 if ! command -v curl >/dev/null 2>&1; then
     echo "curl was not found. Install curl first." >&2
     exit 1
 fi
 
-if [ "${#targets[@]}" -eq 0 ]; then
-    targets=(all)
-fi
-
 for target in "${targets[@]}"; do
     case "$target" in
-        all)
-            "$0" rust miniconda
-            exit
-            ;;
         rust)
             echo "Downloading Rust installer:"
             echo "  $RUSTUP_URL"

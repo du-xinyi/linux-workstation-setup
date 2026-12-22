@@ -12,16 +12,17 @@ readonly ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck disable=SC1091
 . "$ROOT_DIR/scripts/lib/common.sh"
 
-readonly SETUP_STEP_TOTAL=12
+readonly SETUP_STEP_TOTAL=13
 # 固定默认版本以便重复安装；可通过环境变量选择其他官方发布版本。
 readonly TABBY_VERSION="${TABBY_VERSION:-1.0.235}"
 # 是否允许普通用户读取 RAPL 能量计数以显示 CPU 功耗（1 开启，0 跳过）；
 # 内核默认仅 root 可读以缓解 PLATYPUS 侧信道；本项目面向单用户工作站，默认开启
 readonly EXTRAS_RAPL_READABLE="${EXTRAS_RAPL_READABLE:-1}"
 readonly RAPL_UDEV_RULE="/etc/udev/rules.d/99-powercap.rules"
+readonly HARDINFO2_RELEASES_API="https://api.github.com/repos/hardinfo2/hardinfo2/releases"
 
-# 通过 dpkg 查询 apt 包安装状态，用于安装后的验证
-check_pkg() { dpkg -s "$1" >/dev/null 2>&1 && echo "installed" || echo "MISSING"; }
+# 查询 apt 包安装状态，用于安装后的验证
+check_pkg() { pkg_installed "$1" && echo "installed" || echo "MISSING"; }
 
 # 通过 flatpak info 查询 Flatpak 应用安装状态，用于安装后的验证
 check_fp() { flatpak info "$1" >/dev/null 2>&1 && echo "installed" || echo "MISSING"; }
@@ -75,40 +76,57 @@ configure_rapl_permissions() {
     sudo udevadm trigger --subsystem-match=powercap --action=change
 }
 
-# Ubuntu 24.04 仓库没有 hardinfo2，使用上游发布的预编译包。
-# 上游仅在 pre 发布中提供二进制包，正式版由发行版自行构建。
-# https://github.com/hardinfo2/hardinfo2/releases/tag/release-2.3.0pre
+# 输出上游最新的 Hardinfo2 安装包地址；参数为文件名中的平台，如 Ubuntu-24.04_amd64。
+# 上游只保留最近一个预发布版的安装包，旧包会被删除，因此从发布列表查找，不固定版本号。
+find_hardinfo2_deb() {
+    curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 "$HARDINFO2_RELEASES_API" |
+        /usr/bin/python3 -I -c '
+import json
+import re
+import sys
+
+platform = sys.argv[1]
+name = re.compile(rf"hardinfo2_[0-9.]+-{re.escape(platform)}\.deb")
+for release in json.load(sys.stdin):
+    for asset in release["assets"]:
+        if name.fullmatch(asset["name"]):
+            print(asset["browser_download_url"])
+            sys.exit()
+sys.exit(f"No upstream Hardinfo2 package found for {platform}.")
+' "$1"
+}
+
+# 软件源提供 hardinfo2 时直接安装，否则（如 Ubuntu 22.04/24.04、Debian 12）使用上游的预编译包。
+# 调用方用 if 判断结果，此时 set -e 不生效，因此逐步检查失败。
 install_hardinfo2() (
-    # 子 shell 的 EXIT trap 确保下载或安装失败时也清理临时文件。
-    if [ "${ID:-}" != "ubuntu" ] || [ "${VERSION_ID:-}" != "24.04" ]; then
+    if apt_has_package hardinfo2; then
         sudo apt-get install -y hardinfo2
-        return
+        exit
     fi
 
+    case "${ID:-}" in
+        ubuntu) platform="Ubuntu-${VERSION_ID:-}" ;;
+        *)      platform="DebianGNULinux-${VERSION_ID:-}" ;;
+    esac
     arch="$(dpkg --print-architecture)"
     case "$arch" in
-        amd64) asset_arch=amd64 ;;
         arm64) asset_arch=aarch64 ;;
-        *)
-            echo "No upstream Ubuntu 24.04 Hardinfo2 package configured for $arch." >&2
-            exit 1
-            ;;
+        *)     asset_arch="$arch" ;;
     esac
+    url="$(find_hardinfo2_deb "${platform}_${asset_arch}")" || exit 1
 
-    tmpdir="$(mktemp -d /tmp/hardinfo2.XXXXXX)"
+    # 子 shell 的 EXIT trap 确保下载或安装失败时也清理临时文件。
+    tmpdir="$(mktemp -d /tmp/hardinfo2.XXXXXX)" || exit 1
     trap 'rm -rf -- "$tmpdir"' EXIT
     deb="$tmpdir/hardinfo2.deb"
-    url="https://github.com/hardinfo2/hardinfo2/releases/download/release-2.3.0pre/hardinfo2_2.3.0-Ubuntu-24.04_${asset_arch}.deb"
-    curl -fL --retry 3 --connect-timeout 15 --max-time 300 -o "$deb" "$url"
+    curl -fL --retry 3 --connect-timeout 15 --max-time 300 -o "$deb" "$url" || exit 1
     if [ "$(dpkg-deb -f "$deb" Package)" != "hardinfo2" ] ||
        [ "$(dpkg-deb -f "$deb" Architecture)" != "$arch" ]; then
         echo "Downloaded Hardinfo2 package has an unexpected name or architecture." >&2
         exit 1
     fi
     # 允许 APT 的 _apt 用户读取安装包，并由 APT 处理依赖。
-    chmod 755 "$tmpdir"
-    chmod 644 "$deb"
-    sudo apt-get install -y "$deb"
+    chmod 755 "$tmpdir" && chmod 644 "$deb" && sudo apt-get install -y "$deb"
 )
 
 # 从官方 Release 下载对应架构的 DEB，由 APT 安装依赖；退出时清理下载文件。
@@ -169,6 +187,20 @@ apply_sysctl() {
     sudo sysctl -w "$key=$value"
 }
 
+# 7-Zip 的 RAR 插件包名：Ubuntu 22.04 只有 p7zip-rar，26.04 起只有 7zip-rar
+select_rar_plugin() {
+    if apt_has_package 7zip-rar; then
+        echo 7zip-rar
+    else
+        echo p7zip-rar
+    fi
+}
+
+# 被 source 时只提供函数定义，供 tests/ 调用，不执行安装流程。
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    return 0
+fi
+
 echo "======================================"
 echo " Extras Installer"
 echo "======================================"
@@ -181,25 +213,28 @@ esac
 require_debian_like
 require_sudo
 
+apt_get_update_step 1
+
 # 安装后续步骤所需依赖
-print_step 1 "Installing dependencies"
+print_step 2 "Installing dependencies"
 sudo apt-get install -y bubblewrap software-properties-common flatpak gnome-software-plugin-flatpak
 
 # indicator-sysmonitor 在顶栏显示 CPU/内存/网络等指标，仅在 PPA 中提供
-print_step 2 "Adding indicator-sysmonitor PPA"
+print_step 3 "Adding indicator-sysmonitor PPA"
 sudo add-apt-repository -y ppa:fossfreedom/indicator-sysmonitor
 
 # 添加 Flathub 作为 Flatpak 应用来源
-print_step 3 "Adding Flathub remote"
+print_step 4 "Adding Flathub remote"
 flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 # 刚添加了 PPA，即使 setup.sh 已统一更新过索引，也需要重新刷新
-print_step 4 "Updating package indexes"
+print_step 5 "Updating package indexes for the PPA"
 sudo apt-get update
 
 # ubuntu-restricted-extras 会拉入 ttf-mscorefonts-installer，需预先接受微软字体 EULA 避免交互式卡住
-print_step 5 "Installing apt extras"
+print_step 6 "Installing apt extras"
 echo ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true | sudo debconf-set-selections
+rar_plugin="$(select_rar_plugin)"
 sudo apt-get install -y \
     baobab \
     blueman \
@@ -215,7 +250,7 @@ sudo apt-get install -y \
     net-tools \
     nvme-cli \
     p7zip-full \
-    p7zip-rar \
+    "$rar_plugin" \
     python3-psutil \
     smartmontools \
     ubuntu-restricted-extras \
@@ -225,32 +260,35 @@ sudo apt-get install -y \
 
 configure_sysmonitor
 
-print_step 6 "Installing Hardinfo2"
-install_hardinfo2
+print_step 7 "Installing Hardinfo2"
+# 上游可能随时移除安装包，失败时提示并继续安装其余应用
+if ! install_hardinfo2; then
+    echo "Warning: Hardinfo2 was not installed; continuing with the remaining extras." >&2
+fi
 
-print_step 7 "Installing Tabby"
+print_step 8 "Installing Tabby"
 install_tabby
 
 # 使用 Flatpak 安装桌面应用，获取独立运行环境或更新版本
-print_step 8 "Installing Mission Center, Loupe, and Pinta"
+print_step 9 "Installing Mission Center, Loupe, and Pinta"
 flatpak install -y flathub \
     io.missioncenter.MissionCenter \
     org.gnome.Loupe \
     com.github.PintaProject.Pinta
 
 # Flathub 仅提供 x86_64 构建的 CloudCompare，其他架构跳过而不中断安装
-print_step 9 "Installing CloudCompare"
+print_step 10 "Installing CloudCompare"
 install_cloudcompare
 
 # bubblewrap 和 Flatpak 依赖非特权用户命名空间，需启用并解除 AppArmor 对其的限制
-print_step 10 "Configuring unprivileged user namespaces"
+print_step 11 "Configuring unprivileged user namespaces"
 apply_sysctl kernel.unprivileged_userns_clone 1 /etc/sysctl.d/99-userns.conf
 apply_sysctl kernel.apparmor_restrict_unprivileged_userns 0 /etc/sysctl.d/99-apparmor-userns.conf
 
-print_step 11 "Configuring CPU power readings for the status indicator"
+print_step 12 "Configuring CPU power readings for the status indicator"
 configure_rapl_permissions
 
-print_step 12 "Checking installed extras"
+print_step 13 "Checking installed extras"
 printf '  %-24s %s\n' "bubblewrap" "$(check_pkg bubblewrap)"
 printf '  %-24s %s\n' "flatpak" "$(check_pkg flatpak)"
 printf '  %-24s %s\n' "curl" "$(check_pkg curl)"
@@ -270,7 +308,7 @@ printf '  %-24s %s\n' "GParted" "$(check_pkg gparted)"
 printf '  %-24s %s\n' "Baobab" "$(check_pkg baobab)"
 printf '  %-24s %s\n' "ncdu" "$(check_pkg ncdu)"
 printf '  %-24s %s\n' "p7zip-full" "$(check_pkg p7zip-full)"
-printf '  %-24s %s\n' "p7zip-rar" "$(check_pkg p7zip-rar)"
+printf '  %-24s %s\n' "$rar_plugin" "$(check_pkg "$rar_plugin")"
 printf '  %-24s %s\n' "unrar" "$(check_pkg unrar)"
 printf '  %-24s %s\n' "Flameshot" "$(check_pkg flameshot)"
 printf '  %-24s %s\n' "GNOME Tweaks" "$(check_pkg gnome-tweaks)"

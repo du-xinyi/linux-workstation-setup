@@ -76,6 +76,21 @@ install_claude_code() {
     export PATH="$HOME/.local/bin:$PATH"
 }
 
+# 官方脚本按 $SHELL 选择配置文件，而 setup.sh all 刚切换登录 Shell 时该变量仍是旧值，
+# 因此禁用其 PATH 修改，由这里写入登录 Shell 的配置。
+install_opencode() {
+    local shell_rc
+
+    curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path
+
+    shell_rc="$(select_shell_rc)"
+    touch "$shell_rc"
+    # 官方脚本写入的是展开后的绝对路径，只匹配目录名以识别已有配置
+    if ! grep -Fq '/.opencode/bin' "$shell_rc"; then
+        printf '\n# OpenCode\nexport PATH="$HOME/.opencode/bin:$PATH"\n' >> "$shell_rc"
+    fi
+}
+
 # 解析最新正式版后下载官方 DEB，由 APT 处理依赖；退出时清理临时文件。
 install_cc_switch() (
     arch="$(dpkg --print-architecture)"
@@ -112,27 +127,34 @@ install_cc_switch() (
     sudo apt-get install -y "$deb"
 )
 
-# 读取合并后的 OpenCode 配置，仅注册尚不存在的 MCP 服务。
-configure_opencode_mcp() {
-    local config_json
+# 输出 OpenCode 全局配置中的 MCP 服务名，每行一个。
+# debug config 输出各配置文件组成的数组；在 $HOME 下执行，避免包含当前目录的项目级配置。
+# 格式不符时报错，不当作“未配置”处理：mcp add 会覆盖已有的同名服务。
+list_opencode_mcp() {
+    (cd -- "$HOME" && "$OPENCODE_BIN" debug config) |
+        jq -r 'if type == "array" then .[] | .info.mcp.servers? // {} | keys[]
+               else error("unexpected output from opencode debug config") end'
+}
 
-    if ! config_json="$("$OPENCODE_BIN" debug config)"; then
+# 仅在全局配置中注册尚不存在的 MCP 服务。
+configure_opencode_mcp() {
+    local configured
+
+    if ! configured="$(list_opencode_mcp)"; then
         echo "Failed to read the OpenCode configuration." >&2
         return 1
     fi
 
-    if jq -e '(.mcp | type) == "object" and (.mcp | has("context7"))' \
-        >/dev/null <<<"$config_json"; then
+    if grep -Fxq context7 <<<"$configured"; then
         echo "OpenCode MCP server already configured: context7"
     else
-        "$OPENCODE_BIN" mcp add context7 --url "$MCP_CONTEXT7_URL"
+        "$OPENCODE_BIN" mcp add context7 --global --url "$MCP_CONTEXT7_URL"
     fi
 
-    if jq -e '(.mcp | type) == "object" and (.mcp | has("playwright"))' \
-        >/dev/null <<<"$config_json"; then
+    if grep -Fxq playwright <<<"$configured"; then
         echo "OpenCode MCP server already configured: playwright"
     else
-        "$OPENCODE_BIN" mcp add playwright -- npx -y "$MCP_PLAYWRIGHT_SPEC"
+        "$OPENCODE_BIN" mcp add playwright --global -- npx -y "$MCP_PLAYWRIGHT_SPEC"
     fi
 }
 
@@ -140,6 +162,16 @@ configure_opencode_mcp() {
 configure_codex_base() {
     /usr/bin/python3 -I "$CODEX_CONFIG_HELPER" --template "$CODEX_CONFIG_TEMPLATE" \
         -- "${CODEX_HOME:-$HOME/.codex}/config.toml"
+}
+
+# 仅注册尚不存在的 MCP 服务。Context7 可匿名使用，但 codex mcp add 写入后会打开浏览器
+# 等待 OAuth 登录，无人操作时约 5 分钟后失败，因此直接补充配置。
+configure_codex_mcp() {
+    /usr/bin/python3 -I "$CODEX_CONFIG_HELPER" --add-mcp context7 "$MCP_CONTEXT7_URL" \
+        -- "${CODEX_HOME:-$HOME/.codex}/config.toml"
+    # 服务器尚未注册时 codex mcp get 会返回非零状态
+    codex mcp get playwright >/dev/null 2>&1 \
+        || codex mcp add playwright -- npx -y "$MCP_PLAYWRIGHT_SPEC"
 }
 
 # 从仓库模板安装全局协作规范；默认遵循 CODEX_HOME，并保留已有文件。
@@ -230,23 +262,17 @@ print_step 4 "Installing Claude Code"
 install_claude_code
 
 print_step 5 "Installing OpenCode"
-curl -fsSL https://opencode.ai/v2/install | bash
+install_opencode
 
-# codex mcp add 也会写 config.toml，先合并基础配置并备份原文件。
+# 注册 MCP 也会写 config.toml，先合并基础配置并备份原文件。
 print_step 6 "Configuring Codex"
 configure_codex_base
 install_codex_agent_instructions
 
 # Context7 与 Playwright 均无需凭据
 print_step 7 "Installing MCP servers: Context7 / Playwright"
-
 configure_opencode_mcp
-
-# 服务器尚未注册时 codex mcp get 会返回非零状态
-codex mcp get context7 >/dev/null 2>&1 \
-    || codex mcp add context7 --url "$MCP_CONTEXT7_URL"
-codex mcp get playwright >/dev/null 2>&1 \
-    || codex mcp add playwright -- npx -y "$MCP_PLAYWRIGHT_SPEC"
+configure_codex_mcp
 
 print_step 8 "Installing the latest CC Switch release"
 install_cc_switch

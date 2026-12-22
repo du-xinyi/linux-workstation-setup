@@ -230,7 +230,11 @@ if [ "$#" -eq 0 ]; then
 fi
 
 component="$1"
-shift
+case "$component" in
+    # 省略 all 直接给出选项时按 all 处理，与用法说明一致
+    --continue-on-error|--skip|--skip=*) component=all ;;
+    *) shift ;;
+esac
 
 case "$component" in
     all)

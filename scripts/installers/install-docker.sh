@@ -52,13 +52,6 @@ readonly -a CONFLICTING_PKGS=(
     runc
 )
 
-# 判断 dpkg 包是否处于已安装状态；仅有残留配置文件的包不算。
-pkg_installed() {
-    local status
-    status="$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" &&
-        [ "$status" = "install ok installed" ]
-}
-
 # 卸载已安装的冲突包，未安装时不调用 apt。
 remove_conflicting_packages() {
     local pkg
@@ -106,6 +99,32 @@ restart_docker_units() {
     sudo systemctl restart docker.service
 }
 
+# 输出已安装 Docker 包的状态与版本，用于判断安装步骤是否改动了软件包。
+docker_package_state() {
+    dpkg-query -W -f='${Package} ${db:Status-Status} ${Version}\n' "${DOCKER_PKGS[@]}" 2>/dev/null || true
+}
+
+# 确保服务使用当前安装的软件包运行；参数为安装前的软件包状态。
+# 软件包未变化且服务正常时不重启，避免重复安装中断运行中的容器。
+ensure_docker_running() {
+    if [ "$(docker_package_state)" = "$1" ] && systemctl is-active --quiet docker.service; then
+        echo "  Docker packages are unchanged and the service is running; not restarting it."
+        sudo systemctl enable containerd.service docker.socket docker.service
+    else
+        restart_docker_units
+    fi
+}
+
+# 确认密钥文件只包含一把主密钥，且指纹与预期一致；参数为文件路径和指纹。
+# APT 的 Signed-By 信任文件内的全部密钥，只检查是否包含官方指纹会放过附带的其他密钥。
+key_matches_fingerprint() {
+    local primary_fingerprints
+
+    primary_fingerprints="$(gpg --show-keys --with-colons "$1" 2>/dev/null |
+        awk -F: '$1 == "pub" { primary = 1 } primary && $1 == "fpr" { print $10; primary = 0 }')"
+    [ "$primary_fingerprints" = "$2" ]
+}
+
 # 下载镜像站密钥并核对指纹，确认是 Docker 官方签名密钥后再安装。
 install_docker_key() (
     tmpdir="$(mktemp -d)"
@@ -113,9 +132,7 @@ install_docker_key() (
 
     curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 \
         -o "$tmpdir/docker.asc" "$DOCKER_MIRROR_BASE/$ID/gpg"
-    fingerprints="$(gpg --show-keys --with-colons "$tmpdir/docker.asc" 2>/dev/null |
-        awk -F: '$1 == "fpr" { print $10 }')"
-    if ! grep -Fqx "$DOCKER_KEY_FINGERPRINT" <<<"$fingerprints"; then
+    if ! key_matches_fingerprint "$tmpdir/docker.asc" "$DOCKER_KEY_FINGERPRINT"; then
         echo "Docker signing key fingerprint mismatch; refusing to install it." >&2
         exit 1
     fi
@@ -248,9 +265,10 @@ write_docker_sources
 sudo apt-get update
 
 print_step 5 "Installing Docker Engine, Buildx, and Compose"
+docker_packages_before="$(docker_package_state)"
 sudo apt-get install -y "${DOCKER_PKGS[@]}"
-# enable --now 不会重启已在运行的单元，重复安装或替换旧包后需显式重启
-restart_docker_units
+# enable --now 不会重启已在运行的单元，升级或替换旧包后需显式重启
+ensure_docker_running "$docker_packages_before"
 
 print_step 6 "Configuring the Docker daemon"
 configure_daemon

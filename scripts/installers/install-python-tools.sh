@@ -27,6 +27,27 @@ run_without_pythonpath() {
     env -u PYTHONPATH "$@"
 }
 
+# 判断已安装的 conda 是否不低于安装器自带的版本；参数为 conda 路径和安装器路径。
+# 安装器开头记录了版本，如 "# VER:   py314_26.7.1-1"；无法识别版本时返回失败，照常运行安装器。
+conda_is_current() {
+    local installed
+    local bundled
+
+    [ -x "$1" ] || return 1
+    installed="$(run_without_pythonpath "$1" --version 2>/dev/null)" || return 1
+    bundled="$(sed -n -e 's/^# VER: .*_\([0-9][0-9.]*\)-.*/\1/p' -e '20q' "$2")"
+    [ -n "$bundled" ] && dpkg --compare-versions "${installed#conda }" ge "$bundled"
+}
+
+# 移除旧版换源脚本写入的 auto_activate_base。它是 auto_activate 的旧名，
+# 两者并存时 conda 会以 MultipleKeysError 拒绝运行。
+remove_legacy_conda_key() {
+    if grep -qs '^auto_activate_base:' "$HOME/.condarc"; then
+        sed -i --follow-symlinks '/^auto_activate_base:/d' "$HOME/.condarc"
+        echo "Removed the legacy auto_activate_base setting from $HOME/.condarc."
+    fi
+}
+
 # 下载完成后再执行;子 shell 退出时清理临时安装器
 install_uv() (
     if [ -x "$UV_BIN_DIR/uv" ] && [ -x "$UV_BIN_DIR/uvx" ]; then
@@ -49,6 +70,11 @@ install_uv() (
     env -u UV_UNMANAGED_INSTALL UV_INSTALL_DIR="$UV_BIN_DIR" UV_NO_MODIFY_PATH=1 \
         sh "$local_tmp/install-uv.sh"
 )
+
+# 被 source 时只提供函数定义，供 tests/ 调用，不执行安装流程。
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    return 0
+fi
 
 require_non_root "./scripts/installers/install-python-tools.sh"
 case "$UV_BIN_DIR" in
@@ -90,9 +116,17 @@ if [ -n "${PYTHONPATH:-}" ]; then
     echo "PYTHONPATH is set; temporarily unsetting it for Miniconda commands."
 fi
 
-run_without_pythonpath sh "$INSTALLER" "${installer_args[@]}"
+# 安装器自带的 conda 也会读取 ~/.condarc，需在运行它之前清理
+remove_legacy_conda_key
 
 conda_bin="$install_prefix/bin/conda"
+# 更新模式会把 conda 换成安装器自带的版本，vendor/ 中的安装器较旧时会造成降级
+if [ "$#" -eq 0 ] && conda_is_current "$conda_bin" "$INSTALLER"; then
+    echo "The installed conda is not older than the bundled installer; skipping the update."
+else
+    run_without_pythonpath sh "$INSTALLER" "${installer_args[@]}"
+fi
+
 if [ ! -x "$conda_bin" ]; then
     echo "Miniconda was installed, but conda was not found at the expected path: $conda_bin" >&2
     echo "If you changed the directory during interactive installation, specify it explicitly with -p." >&2

@@ -94,7 +94,7 @@ arch_to_triplet() {
     esac
 }
 
-# 打印单个工具的版本(用于验证)
+# 打印单个工具的版本(用于验证)；缺失时将 verify_failed 置 1
 check_tool() {
     local label="$1"
     local cmd="$2"
@@ -102,8 +102,92 @@ check_tool() {
         printf '  %-10s %s\n' "$label" "$("$cmd" --version 2>&1 | head -1)"
     else
         printf '  %-10s %s\n' "$label" "MISSING"
+        verify_failed=1
     fi
 }
+
+# 检查工具版本并编译测试程序；列出全部结果后，任一项失败则返回非零。
+# 使用主流程设置的 host_arch 和 targets。
+verify_toolchain() (
+    verify_failed=0
+    check_tool "gcc"    gcc
+    check_tool "g++"    g++
+    check_tool "clang"  clang
+    check_tool "cmake"  cmake
+    check_tool "ninja"  ninja
+    check_tool "ccache" ccache
+    check_tool "gdb"    gdb
+
+    echo
+    echo "  Cross-build smoke test:"
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "$tmpdir"' EXIT
+    cat > "$tmpdir/hello.cpp" <<'EOF'
+#include <iostream>
+int main() {
+    std::cout << "OK " << (sizeof(void*) * 8) << "-bit C++\n";
+    return 0;
+}
+EOF
+    cat > "$tmpdir/hello.c" <<'EOF'
+#include <stdio.h>
+int main(void) {
+    printf("OK\n");
+    return 0;
+}
+EOF
+
+    # Linux 系列:本机架构编译并运行;交叉架构编译后用 file 确认目标架构
+    for t in "${targets[@]}"; do
+        triplet="$(arch_to_triplet "$t")"
+        bin="$tmpdir/hello_$t"
+        if [ "$t" = "$host_arch" ]; then
+            if ! g++ "$tmpdir/hello.cpp" -o "$bin"; then
+                printf '  %-10s build:FAILED\n' "$t"
+                verify_failed=1
+            elif run_output="$("$bin")"; then
+                printf '  %-10s build:OK  run:%s\n' "$t" "$run_output"
+            else
+                printf '  %-10s build:OK  run:FAILED\n' "$t"
+                verify_failed=1
+            fi
+        elif "$triplet-g++" "$tmpdir/hello.cpp" -o "$bin"; then
+            arch="$(file -b "$bin" 2>/dev/null | cut -d, -f1-2)"
+            printf '  %-10s build:OK  %s\n' "$t" "$arch"
+        else
+            printf '  %-10s build:FAILED\n' "$t"
+            verify_failed=1
+        fi
+    done
+
+    # 裸机工具链:仅编译到目标文件(-c),不链接可执行文件(裸机链接需启动代码与链接脚本)
+    if [ "$CPP_BAREMETAL" = "1" ]; then
+        echo "  Bare-metal compile test (-c):"
+        for gcc in riscv64-unknown-elf-gcc arm-none-eabi-gcc; do
+            gcc_args=(-c "$tmpdir/hello.c" -o "$tmpdir/bm_${gcc}.o")
+            # RISC-V 的 C 库是 picolibc，需通过 specs 文件指定头文件路径
+            if [ "$gcc" = riscv64-unknown-elf-gcc ]; then
+                gcc_args+=(--specs=picolibc.specs)
+            fi
+            if "$gcc" "${gcc_args[@]}"; then
+                printf '  %-28s compile:OK\n' "$gcc"
+            else
+                printf '  %-28s compile:FAILED\n' "$gcc"
+                verify_failed=1
+            fi
+        done
+    fi
+
+    if [ "$verify_failed" -ne 0 ]; then
+        echo "Toolchain verification failed." >&2
+        exit 1
+    fi
+)
+
+# 被 source 时只提供函数定义，供 tests/ 调用，不执行安装流程。
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    return 0
+fi
 
 # 主流程 -------------------------------------------------------------
 
@@ -164,67 +248,7 @@ else
 fi
 
 print_step 8 "Verifying the toolchain"
-check_tool "gcc"    gcc
-check_tool "g++"    g++
-check_tool "clang"  clang
-check_tool "cmake"  cmake
-check_tool "ninja"  ninja
-check_tool "ccache" ccache
-check_tool "gdb"    gdb
-
-echo
-echo "  Cross-build smoke test:"
-tmpdir="$(mktemp -d)"
-trap 'rm -rf "$tmpdir"' EXIT
-cat > "$tmpdir/hello.cpp" <<'EOF'
-#include <iostream>
-int main() {
-    std::cout << "OK " << (sizeof(void*) * 8) << "-bit C++\n";
-    return 0;
-}
-EOF
-cat > "$tmpdir/hello.c" <<'EOF'
-#include <stdio.h>
-int main(void) {
-    printf("OK\n");
-    return 0;
-}
-EOF
-
-# Linux 系列:本机架构编译并运行;交叉架构编译后用 file 确认目标架构
-for t in "${targets[@]}"; do
-    triplet="$(arch_to_triplet "$t")"
-    bin="$tmpdir/hello_$t"
-    if [ "$t" = "$host_arch" ]; then
-        if g++ "$tmpdir/hello.cpp" -o "$bin" 2>/dev/null; then
-            printf '  %-10s build:OK  run:%s\n' "$t" "$("$bin" 2>/dev/null || echo FAILED)"
-        else
-            printf '  %-10s build:FAILED\n' "$t"
-        fi
-    else
-        if "$triplet-g++" "$tmpdir/hello.cpp" -o "$bin" 2>/dev/null; then
-            arch="$(file -b "$bin" 2>/dev/null | cut -d, -f1-2)"
-            printf '  %-10s build:OK  %s\n' "$t" "$arch"
-        else
-            printf '  %-10s build:FAILED\n' "$t"
-        fi
-    fi
-done
-
-# 裸机工具链:仅编译到目标文件(-c),不链接可执行文件(裸机链接需启动代码与链接脚本)
-echo "  Bare-metal compile test (-c):"
-for gcc in riscv64-unknown-elf-gcc arm-none-eabi-gcc; do
-    obj="$tmpdir/bm_${gcc}.o"
-    if command -v "$gcc" >/dev/null 2>&1; then
-        if "$gcc" -c "$tmpdir/hello.c" -o "$obj" 2>/dev/null; then
-            printf '  %-28s compile:OK\n' "$gcc"
-        else
-            printf '  %-28s compile:FAILED\n' "$gcc"
-        fi
-    else
-        printf '  %-28s MISSING\n' "$gcc"
-    fi
-done
+verify_toolchain
 
 echo
 echo "======================================"

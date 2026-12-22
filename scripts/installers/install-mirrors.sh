@@ -15,7 +15,6 @@ readonly SETUP_STEP_TOTAL=6
 # 统一使用清华 TUNA，不从环境变量读取镜像地址。
 readonly APT_MIRROR_HOST="mirrors.tuna.tsinghua.edu.cn"
 readonly PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
-readonly PIP_TRUSTED_HOST="pypi.tuna.tsinghua.edu.cn"
 readonly CONDA_CHANNEL_MAIN="https://mirrors.tuna.tsinghua.edu.cn/anaconda/pkgs/main"
 readonly CONDA_CHANNEL_R="https://mirrors.tuna.tsinghua.edu.cn/anaconda/pkgs/r"
 readonly CONDA_CLOUD_BASE="https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud"
@@ -86,16 +85,15 @@ configure_apt() {
     done < <(collect_apt_source_files)
 }
 
-# 重写用户 pip.conf 为本脚本管理的镜像配置，无需预先安装 pip。
+# 重写用户 pip.conf 为本脚本管理的镜像配置；无需预先安装 pip，遵循 XDG_CONFIG_HOME。
 configure_pip() {
-    local pip_conf_dir="$HOME/.config/pip"
+    local pip_conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/pip"
     local pip_conf="$pip_conf_dir/pip.conf"
 
     mkdir -p "$pip_conf_dir"
     {
         printf '[global]\n'
         printf 'index-url = %s\n' "$PIP_INDEX_URL"
-        printf 'trusted-host = %s\n' "$PIP_TRUSTED_HOST"
     } > "$pip_conf"
     printf '  wrote      %s\n' "$pip_conf"
 
@@ -123,7 +121,7 @@ configure_conda() {
     local condarc="$HOME/.condarc"
 
     cat > "$condarc" <<EOF
-auto_activate_base: false
+auto_activate: false
 channels:
   - defaults
 show_channel_urls: true
@@ -170,11 +168,8 @@ printf '  codename   %s\n' "$(detect_apt_codename)"
 configure_apt
 
 print_step 3 "Refreshing apt package indexes"
-if [ "${SKIP_APT_UPDATE:-0}" = "1" ]; then
-    echo "Package indexes already updated by setup.sh; skipping."
-else
-    sudo apt-get update
-fi
+# 换源后旧索引失效，必须刷新。all 模式将统一更新交给本组件，因此不检查 SKIP_APT_UPDATE。
+sudo apt-get update
 
 print_step 4 "Configuring pip index"
 configure_pip

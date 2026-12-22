@@ -47,6 +47,34 @@ resolve_ruby_version() {
     printf '%s\n' "$version"
 }
 
+# 将 rbenv 初始化写入 Shell 配置；参数为 Shell 名称和配置文件，已有 rbenv init 时不重复添加。
+configure_rbenv_init() {
+    local shell_name="$1"
+    local shell_rc="$2"
+
+    touch "$shell_rc"
+    # 默认目录写入的命令带引号（.../rbenv" init），匹配时需兼容
+    if grep -Eq 'rbenv"? init' "$shell_rc"; then
+        return
+    fi
+    {
+        echo
+        echo '# Ruby version manager: rbenv'
+        if [ "$RBENV_ROOT" = "$HOME/.rbenv" ]; then
+            printf 'eval "$("$HOME/.rbenv/bin/rbenv" init - --no-rehash %s)"\n' "$shell_name"
+        else
+            # 自定义 RBENV_ROOT 时同时导出该变量，使 rbenv 使用相同的版本目录
+            printf 'export RBENV_ROOT=%q\n' "$RBENV_ROOT"
+            printf 'eval "$(%q init - --no-rehash %s)"\n' "$RBENV_BIN" "$shell_name"
+        fi
+    } >>"$shell_rc"
+}
+
+# 被 source 时只提供函数定义，供 tests/ 调用，不执行安装流程。
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    return 0
+fi
+
 require_non_root
 require_debian_like
 require_sudo
@@ -120,21 +148,7 @@ printf 'Selected Ruby: %s\n' "$ruby_version"
 
 print_step 6 "Configuring the current Shell"
 select_shell_name_and_rc shell_name shell_rc bash
-
-touch "$shell_rc"
-if ! grep -Fq 'rbenv init' "$shell_rc"; then
-    {
-        echo
-        echo '# Ruby version manager: rbenv'
-        if [ "$RBENV_ROOT" = "$HOME/.rbenv" ]; then
-            printf 'eval "$("$HOME/.rbenv/bin/rbenv" init - --no-rehash %s)"\n' "$shell_name"
-        else
-            # 自定义 RBENV_ROOT 时同时导出该变量，使 rbenv 使用相同的版本目录
-            printf 'export RBENV_ROOT=%q\n' "$RBENV_ROOT"
-            printf 'eval "$(%q init - --no-rehash %s)"\n' "$RBENV_BIN" "$shell_name"
-        fi
-    } >>"$shell_rc"
-fi
+configure_rbenv_init "$shell_name" "$shell_rc"
 
 # 验证 rbenv、Ruby 和 RubyGems 是否可运行
 print_step 7 "Checking the Ruby environment"

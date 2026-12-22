@@ -38,8 +38,14 @@ require_sudo "sudo was not found. Install it and grant sudo access to the curren
 apt_get_update_step 1
 
 print_step 2 "Installing common fonts"
+requested_fonts="$FONT_PACKAGES"
+# Debian 12 没有 fonts-cascadia-code，跳过它以免整个组件失败；其他包缺失仍由 APT 报错
+if [[ " $requested_fonts " == *" fonts-cascadia-code "* ]] && ! apt_has_package fonts-cascadia-code; then
+    echo "  fonts-cascadia-code is not available in this release; skipping it."
+    requested_fonts="${requested_fonts/fonts-cascadia-code/}"
+fi
 # 将用户提供的空格分隔包列表转换为数组，避免路径名展开
-read -r -a font_packages <<<"$FONT_PACKAGES"
+read -r -a font_packages <<<"$requested_fonts"
 sudo apt-get install -y "${font_packages[@]}"
 
 print_step 3 "Rebuilding the font cache"

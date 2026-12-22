@@ -36,8 +36,9 @@
 │   └── lib/
 │       ├── common.sh              # 公共函数统一加载入口
 │       ├── runtime.sh             # 进度输出与运行环境检查
-│       ├── apt.sh                 # APT 包索引更新
-│       └── shell.sh               # Shell 名称与配置文件选择
+│       ├── apt.sh                 # APT 包索引更新与查询
+│       ├── shell.sh               # Shell 名称与配置文件选择
+│       └── files.sh               # 用户配置文件的备份与替换
 ├── tests/                         # Codex 配置、APT 换源与 daemon.json 合并的回归测试
 └── vendor/                        # 本地上游安装器目录
     ├── README.md
@@ -47,7 +48,7 @@
 ## 使用
 
 安装脚本通过 `. "$ROOT_DIR/scripts/lib/common.sh"` 加载公共函数。
-`common.sh` 按顺序加载运行环境、APT 和 Shell 模块；APT 模块依赖运行环境模块的
+`common.sh` 按顺序加载运行环境、APT、Shell 和文件模块；APT 模块依赖运行环境模块的
 `print_step`。公共库不主动修改 Shell 选项或 trap，`SETUP_STEP_TOTAL` 由调用方设置。
 安装入口统一使用 `./setup.sh <组件>`，也可直接运行 `scripts/installers/install-*.sh`。
 
@@ -77,12 +78,15 @@
 ./setup.sh all --skip ruby,python-tools
 ```
 
+这两个选项前的 `all` 可以省略，如 `./setup.sh --skip ruby`。
+
 安装组件：
 
 ```bash
 ./setup.sh mirrors
 ./setup.sh git
 ./setup.sh npm
+./setup.sh ai-tools
 ./setup.sh design-libs
 ./setup.sh fcitx5-rime
 ./setup.sh fonts
@@ -94,6 +98,7 @@
 ./setup.sh python
 ./setup.sh python-tools
 ./setup.sh hugging-face
+./setup.sh simulators
 ./setup.sh extras
 ./setup.sh hardware-test
 ```
@@ -102,6 +107,8 @@ Fcitx 5 安装脚本会清空框架层的启用/禁用、临时切换、输入�
 保留 `Up` / `Down` 翻页、`Shift+Tab` / `Tab` 选择候选词及 `Ctrl+Alt+P` 切换预编辑。
 Rime 自身的 Shift 中英文切换设置不变；输入法分组与其他行为设置保留。
 重复安装会重新应用这些快捷键；当前会话已运行 fcitx5 时自动重载配置。
+Rime 目录中的 `rime_ice.custom.yaml`（模糊音）与 `default.custom.yaml`（方案与候选数）由脚本生成，
+在文件末尾追加的规则会在重复安装时保留；其他修改会先备份为 `.bak` 再替换。
 脚本保留 `im-config -n fcitx5`，同时在 `${XDG_CONFIG_HOME:-~/.config}/autostart/`
 写入 `org.fcitx.Fcitx5.desktop`，登录时执行 `/usr/bin/fcitx5 -d`。
 “启动应用程序”中可查看名为 **Fcitx 5** 的自启项；可注销后重新登录，
@@ -127,7 +134,7 @@ Mirrors 脚本将 apt、pip、uv 与 conda 的软件源统一配置为清华 TUN
   （arm64 等架构）、`deb.debian.org`、`security.debian.org` 替换为镜像域名并升级为
   HTTPS，路径保持不变；换源后执行一次 `apt-get update`。脚本可重复运行且幂等，
   不含官方域名的源文件（如第三方仓库）保持不变。
-- **pip**：写入 `~/.config/pip/pip.conf`（XDG 标准位置）。
+- **pip**：写入 `${XDG_CONFIG_HOME:-$HOME/.config}/pip/pip.conf`（XDG 标准位置）。
 - **uv**：写入 `${XDG_CONFIG_HOME:-$HOME/.config}/uv/uv.toml`，使用 `[[index]]` 和
   `default = true` 将清华 PyPI 镜像设为默认索引，适用于 `uv pip`、`uv sync`、`uv run`
   和 `uvx`；uv 尚未安装时也可提前配置。配置格式参考
@@ -151,10 +158,12 @@ Token 过期或撤销后需要重新认证。
 字体脚本默认安装 DejaVu、Liberation、Fira Code、JetBrains Mono、Cascadia
 Code、Noto（含扩展、等宽、CJK 和彩色 Emoji）、Carlito、Caladea，以及用于
 LaTeX 和数学排版的 Latin Modern 与 STIX。可以使用以空格分隔的
-`FONT_PACKAGES` 环境变量覆盖默认包列表。
+`FONT_PACKAGES` 环境变量覆盖默认包列表。软件源没有 Cascadia Code 时（如 Debian 12）自动跳过该字体。
 
 Zsh 脚本安装 Oh My Zsh 和语法高亮插件，并生成基础 Shell 与历史记录配置。
-执行时会直接覆盖现有的 `~/.zshrc`。插件列表中还包含
+已有的 `~/.zshrc` 以脚本生成的内容开头时保持不变，其他组件或用户追加在末尾的配置会保留；
+否则先备份为 `~/.zshrc.bak`（已存在时依次为 `.bak.1`、`.bak.2`）再替换，需要的旧配置可从备份中找回，
+各组件的 PATH 与初始化配置也可通过重新运行对应组件恢复。插件列表中还包含
 `conda-zsh-completion`（来自 `conda-incubator/conda-zsh-completion`），为
 `conda` 提供 Tab 补全（子命令、环境名、包名）。该插件在 `conda init` 注册的
 `conda` 函数上同样生效；conda 未安装时仅在按 Tab 时返回空，不影响 Shell 启动。
@@ -171,7 +180,9 @@ shellcheck -x -S error setup.sh scripts/lib/*.sh scripts/installers/*.sh vendor/
 脚本会在 Miniconda 安装成功后设置 `auto_activate: false`，避免启动
 Shell 时自动进入 base 环境，并根据当前 Shell 运行对应的 `conda init`。不传
 参数时默认以非交互方式安装到 `$HOME/miniconda3`；安装器按本机架构选择 x86_64 或 aarch64 版本；如果该目录已存在，则自动
-使用更新模式，便于重复运行。
+使用更新模式，便于重复运行。`vendor/` 中的安装器不比已安装的 conda 新时跳过更新，避免降级；
+需要新版本时可先重新下载安装器，或运行 `conda update -n base conda`。
+旧版换源脚本在 `~/.condarc` 中写入的 `auto_activate_base` 会被移除，它与 `auto_activate` 并存时 conda 会报错退出。
 该组件还安装 uv/uvx，使用 [uv 官方独立安装器](https://docs.astral.sh/uv/configuration/installer/)，
 默认安装到 `$HOME/.local/bin`，通过 `UV_INSTALL_DIR` 可指定其他绝对路径。
 目标目录已有可执行的 `uv` 和 `uvx` 时复用，否则重新下载安装；下载需要 curl 或 wget。
@@ -253,7 +264,8 @@ Python 项目按需在自己的 Conda/venv 中执行 `pip install mujoco`；本�
 Extras 脚本安装常用拓展程序：
 
 - **bubblewrap** — 非特权容器运行时，为 Flatpak 提供沙箱隔离，并配置内核 user namespaces 及 AppArmor 豁免
-- **Hardinfo2** — 系统硬件信息与基准测试工具（apt）
+- **Hardinfo2** — 系统硬件信息与基准测试工具（apt；软件源未提供时，如 Ubuntu 22.04/24.04，从
+  [官方 Release](https://github.com/hardinfo2/hardinfo2/releases) 查找最新的安装包，找不到或下载失败时给出警告并继续安装其他程序）
 - **Tabby** — 多标签 SSH、串口终端与 SFTP 客户端；从
   [官方 Release](https://github.com/Eugeny/tabby/releases/tag/v1.0.235) 下载 DEB 后由 APT 安装依赖。
   默认版本为 `1.0.235`，支持 amd64、arm64、armhf，可通过 `TABBY_VERSION` 指定其他版本
@@ -265,7 +277,7 @@ Extras 脚本安装常用拓展程序：
 - **lm-sensors / nvme-cli / smartmontools** — 硬件温度、NVMe 与磁盘健康监控（apt）
 - **net-tools** — 经典网络工具（apt）
 - **GParted / Baobab / ncdu** — 分区、磁盘用量分析与目录占用分析（apt）
-- **p7zip-full / p7zip-rar / unrar** — 压缩归档支持（apt）
+- **p7zip-full / 7zip-rar / unrar** — 压缩归档支持（apt；Ubuntu 22.04 使用旧包名 `p7zip-rar`）
 - **Blueman** — 蓝牙设备管理器（apt）
 - **Flameshot** — 截图工具（apt）
 - **GNOME Tweaks** — GNOME 高级设置工具（apt）
@@ -355,6 +367,7 @@ C/C++ 脚本安装一套完整的构建环境，覆盖 Linux 用户态（amd64/a
   `libstdc++-arm-none-eabi-newlib`）。设 `CPP_BAREMETAL=0` 可跳过。
 - **验证**：安装末尾会对每个 Linux 目标架构编译一段 C++ 并用 `file` 确认产物架构，再对裸机
   编译器用 `-c` 编译目标文件做冒烟测试（裸机完整链接需启动代码与链接脚本，故仅编译不链接）。
+  缺少工具或任一编译失败时，列出全部结果后返回非零退出码。
 
 默认 Linux 目标架构为 `amd64 arm64 armhf riscv64`，可通过 `CPP_TARGETS` 环境变量覆盖（空格分隔的
 dpkg 架构名，支持 `amd64`/`arm64`/`armhf`/`riscv64`）。例如仅装 arm64 交叉：
@@ -369,11 +382,12 @@ Docker 脚本通过清华 TUNA 的 `docker-ce` 镜像源安装 Docker Engine，�
 - **冲突包**：按 Docker 官方文档卸载已安装的 `docker.io`、`docker-doc`、`docker-compose`、
   `docker-compose-v2`、`podman-docker`、`containerd`、`runc`。使用 `apt-get remove`，
   `/var/lib/docker` 中已有的镜像、容器和卷会保留。
-- **APT 源**：从镜像站下载签名密钥，核对 Docker 官方指纹
-  `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` 后写入 `/etc/apt/keyrings/docker.asc`，
+- **APT 源**：从镜像站下载签名密钥，确认其中只有 Docker 官方主密钥（指纹
+  `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88`）后写入 `/etc/apt/keyrings/docker.asc`，
   并以 deb822 格式写入 `/etc/apt/sources.list.d/docker.sources`（Ubuntu 衍生版使用 `UBUNTU_CODENAME`）。
 - **软件包**：`docker-ce`、`docker-ce-cli`、`containerd.io`、`docker-buildx-plugin`、
   `docker-compose-plugin`，安装后启用并启动 `docker` 与 `containerd` 服务。
+  重复安装时软件包没有变化且服务正常则不重启，不影响运行中的容器。
 - **daemon.json**：合并更新 `/etc/docker/daemon.json`，只管理 `log-driver`、`log-opts` 与
   `registry-mirrors`，保留其他已有配置；新配置经 `dockerd --validate` 校验后才替换，内容变化时重启服务。
   默认启用 json-file 日志轮转（`DOCKER_LOG_MAX_SIZE=10m`、`DOCKER_LOG_MAX_FILE=3`）。
@@ -419,11 +433,15 @@ AI 工具由独立的 `ai-tools` 组件安装，需先装好 `npm` 组件。脚�
 Codex/ast-grep、Claude Code 和 OpenCode，再配置 Codex、注册 MCP、安装 CC Switch 并验证环境。
 `@openai/codex@latest` 与 `@ast-grep/cli@latest` 由 npm 全局安装
 （`@ast-grep/cli` 提供 `ast-grep` 命令；脚本会删除其已弃用的 `sg` 别名，避免遮蔽系统的 `/usr/bin/sg`），OpenCode 由官方安装脚本
-`curl -fsSL https://opencode.ai/v2/install | bash` 安装到 `~/.opencode/bin`，并注册两个 MCP 服务器
-（Context7 / Playwright）。Context7 用远程 `https://mcp.context7.com/mcp`，Playwright 用本地 stdio
-`npx -y @playwright/mcp@latest`，两者均无需鉴权。OpenCode 端通过 `opencode mcp add` 写入
-`opencode.json[c]` 的 `mcp` 段（仅新增缺失项，不覆盖已有配置，并保留 JSONC 注释）；
-Codex 端用 `codex mcp add` 注册。
+`https://opencode.ai/v2/install` 安装到 `~/.opencode/bin`，PATH 由本脚本写入登录 Shell 的配置文件。
+
+脚本为 OpenCode 和 Codex 注册两个 MCP 服务器，只新增缺失项，不覆盖已有配置。Context7 用远程
+`https://mcp.context7.com/mcp`，Playwright 用本地 stdio `npx -y @playwright/mcp@latest`，两者均可直接使用，无需登录。
+
+- **OpenCode**：通过 `opencode mcp add --global` 写入全局 `opencode.json[c]` 的 `mcp` 段，保留 JSONC 注释。
+  项目目录中的 `opencode.json` 不受影响，也不视为已完成全局配置。
+- **Codex**：Playwright 用 `codex mcp add` 注册。该命令添加 Context7 时会打开浏览器等待登录，因此 Context7 直接写入
+  `config.toml` 的 `[mcp_servers.context7]`，修改前备份原文件。如需登录 Context7 账号，运行 `codex mcp login context7`。
 
 Claude Code 也由 `ai-tools` 组件通过[官方原生安装器](https://code.claude.com/docs/en/setup)
 `curl -fsSL https://claude.ai/install.sh | bash` 安装，命令位于 `~/.local/bin/claude`。
@@ -507,8 +525,9 @@ CODEX_APPROVAL=on-request CODEX_SANDBOX=workspace-write ./setup.sh ai-tools
 - `vendor/` 用于保存上游发布的原始安装器。安装器文件不提交到 Git 仓库，
   通过 `vendor/download-installers.sh` 下载。
 - `scripts/installers/` 保存各组件的安装流程、默认配置和对官方安装器的封装。
-- `scripts/helpers/configure_codex.py` 负责校验模板、解析环境变量和合并已有配置。
-- `scripts/lib/` 保存系统检查、步骤输出、APT 更新和 Shell 配置选择等公共函数，
+- `scripts/helpers/configure_codex.py` 负责校验模板、解析环境变量和合并已有配置，
+  `--add-mcp` 用于补充缺失的远程 MCP 服务。
+- `scripts/lib/` 保存系统检查、步骤输出、APT 更新、Shell 配置选择和配置文件备份等公共函数，
   通过 `common.sh` 统一加载。
 - 组件信息集中在 `setup.sh` 顶部的 `COMPONENT_TABLE`（标准名、安装脚本、别名、是否需要 APT
   索引、说明），表中顺序即 `all` 模式的安装顺序；帮助、`list`、别名解析、`--skip` 与命令分派

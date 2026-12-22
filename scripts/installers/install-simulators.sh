@@ -66,7 +66,12 @@ install_mujoco_release() (
             exit 1
         fi
     done
-    [ -x "$release_dir/bin/simulate" ] && [ -x "$release_dir/bin/testspeed" ]
+    for file in bin/simulate bin/testspeed; do
+        if [ ! -x "$release_dir/$file" ]; then
+            echo "File in MuJoCo Release is not executable: $file" >&2
+            exit 1
+        fi
+    done
     sudo install -d -m 755 -- "$INSTALL_DIR"
     # 固定目录内更新文件；由 root 写入，不继承临时解压文件的用户所有权。
     sudo cp -a --no-preserve=ownership -- "$release_dir/." "$INSTALL_DIR/"

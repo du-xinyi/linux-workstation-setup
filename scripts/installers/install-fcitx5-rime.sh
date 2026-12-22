@@ -127,7 +127,7 @@ print_step 6 "Installing Rime Ice with Plum"
 rime_dir="$RIME_DIR" bash "$PLUM_DIR/rime-install" "$RIME_RECIPE"
 
 print_step 7 "Writing Sichuan-accent fuzzy-pinyin settings"
-cat > "$RIME_DIR/rime_ice.custom.yaml" <<'EOF'
+write_generated_config "$RIME_DIR/rime_ice.custom.yaml" <<'EOF'
 # Rime patch
 # encoding: utf-8
 
@@ -150,7 +150,7 @@ patch:
 EOF
 
 # 每页显示 9 个候选词，可用数字键 1–9 直接选择
-cat > "$RIME_DIR/default.custom.yaml" <<'EOF'
+write_generated_config "$RIME_DIR/default.custom.yaml" <<'EOF'
 # Rime patch
 # encoding: utf-8
 

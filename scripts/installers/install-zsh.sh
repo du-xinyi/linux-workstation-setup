@@ -6,7 +6,7 @@
 set -Eeuo pipefail
 
 zshrc_tmp=""
-# 无论成功或失败都清理尚未替换为正式配置的临时文件。
+# 无论成功或失败都清理临时文件。
 cleanup() {
     if [ -n "$zshrc_tmp" ] && [ -e "$zshrc_tmp" ]; then
         rm -f "$zshrc_tmp"
@@ -114,16 +114,8 @@ EOF_ZSHRC
 zsh -n "$zshrc_tmp"
 zsh -df -c 'source "$1"' zsh "$zshrc_tmp"
 
-if [ -f "$ZSHRC" ] && cmp -s "$zshrc_tmp" "$ZSHRC"; then
-    echo "Zsh configuration is already up to date."
-    rm -f "$zshrc_tmp"
-    zshrc_tmp=""
-else
-    # 仅在检查通过后原子替换现有文件，避免留下无效配置。
-    chmod 644 "$zshrc_tmp"
-    mv -f "$zshrc_tmp" "$ZSHRC"
-    zshrc_tmp=""
-fi
+# 仅在检查通过后替换现有文件，避免留下无效配置；其他组件追加在末尾的内容会保留。
+write_generated_config "$ZSHRC" < "$zshrc_tmp"
 
 print_step 6 "Setting Zsh as the default shell"
 if ! grep -Fxq "$ZSH_BIN" /etc/shells; then

@@ -96,6 +96,8 @@ echo "npm registry: $NPM_REGISTRY"
 
 print_step 7 "Installing frontend development tools"
 npm install -g "npm@${NPM_VERSION}"
+# Bash 缓存了系统 npm 的路径，清空后才会使用刚装到用户目录的版本
+hash -r
 # 仅允许确实需要生命周期脚本的包运行安装脚本
 npm install -g --allow-scripts=yarn \
     pnpm \

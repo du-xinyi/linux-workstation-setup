@@ -190,6 +190,13 @@ def _replace(statement: str, value: object) -> str:
     return left + "=" + spaces + json.dumps(value, ensure_ascii=False) + suffix
 
 
+def _toml(value: object) -> str:
+    """输出标量、数组或行内表。标量和字符串数组的 JSON 写法同样是合法的 TOML。"""
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{key} = {_toml(item)}" for key, item in value.items()) + " }"
+    return json.dumps(value, ensure_ascii=False)
+
+
 def _inline(statement: str, changes: dict) -> str:
     """行内表不能另起同名表。只在完整键值对之后切分，跳过嵌套值内的逗号和花括号。"""
     start = statement.index("{") + 1
@@ -209,7 +216,7 @@ def _inline(statement: str, changes: dict) -> str:
                 entries.append(entry)
         if marker.group() == "}":
             entries.extend(
-                f"{key} = {json.dumps(value, ensure_ascii=False)}"
+                f"{key} = {_toml(value)}"
                 for key, value in changes.items() if value is not None
             )
             return prefix + " " + ", ".join(entries) + " " + statement[marker.start():]
@@ -291,9 +298,53 @@ def _backup(path: Path, saved: Path) -> Path:
                 raise ValueError(f"Codex backup is not a regular file: {backup}")
 
 
-def _configure(path: Path, template: Path) -> None:
+def _replace_file(path: Path, original: bytes | None, updated: str) -> None:
+    """同一文件系统内先完成写入和备份，再原子替换。original 为 None 表示新建，失败时临时目录自动清理。"""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mode = 0o600 if original is None else stat.S_IMODE(path.stat().st_mode)
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".codex-config-") as directory:
+        staged = Path(directory) / path.name
+        _write(staged, updated.encode("utf-8"), mode)
+        if original is not None:
+            saved = Path(directory) / "original"
+            _write(saved, original, mode)
+            print(f"Codex config backup -> {_backup(path, saved)}")
+        staged.replace(path)
+
+
+def _check_target(path: Path) -> None:
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError(f"Codex config is not a regular file: {path}")
+
+
+def _add_mcp_server(path: Path, name: str, url: str) -> None:
+    """补充缺失的远程 MCP 服务。已有同名服务时保留用户的设置，不论其类型和参数。"""
+    _check_target(path)
+    original = path.read_bytes() if path.exists() else None
+    text = (original or b"").decode("utf-8")
+    config = tomllib.loads(text, parse_float=str)
+    servers = config.setdefault("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("Expected a TOML table for [mcp_servers]")
+    if name in servers:
+        print(f"Codex MCP server already configured: {name}")
+        return
+    servers[name] = {"url": url}
+    updated = _render(text, {f"mcp_servers.{name}": {"url": url}})
+    try:
+        merged = tomllib.loads(updated, parse_float=str)
+    except tomllib.TOMLDecodeError:
+        # 行内表 mcp_servers = {...} 不能再追加子表，改为写入表内。
+        updated = _render(text, {"mcp_servers": {name: {"url": url}}})
+        merged = tomllib.loads(updated, parse_float=str)
+    if merged != config:
+        raise ValueError("TOML update did not match the expected configuration")
+    _replace_file(path, original, updated)
+    print(f"Codex MCP server added: {name} ({url})")
+
+
+def _configure(path: Path, template: Path) -> None:
+    _check_target(path)
     exists = path.exists()
     if exists and path.samefile(template):
         raise ValueError(f"Codex template and target must be different files: {path}")
@@ -320,18 +371,7 @@ def _configure(path: Path, template: Path) -> None:
     if tomllib.loads(updated, parse_float=str) != config:
         raise ValueError("TOML update did not match the expected configuration")
 
-    # 同一文件系统内先完成写入和备份，再原子替换。失败时临时目录自动清理。
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    mode = stat.S_IMODE(path.stat().st_mode) if exists else 0o600
-    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".codex-config-") as directory:
-        staged = Path(directory) / path.name
-        _write(staged, updated.encode("utf-8"), mode)
-        if exists:
-            saved = Path(directory) / "original"
-            _write(saved, original, mode)
-            backup = _backup(path, saved)
-            print(f"Codex config backup -> {backup}")
-        staged.replace(path)
+    _replace_file(path, original if exists else None, updated)
     print(f"Codex config -> {path} ({summary})")
 
 
@@ -343,6 +383,8 @@ def main() -> None:
         template = directory.parent.parent / "config/codex/config.toml"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--template", type=Path, default=template, help="指定其他 TOML 模板")
+    parser.add_argument("--add-mcp", nargs=2, metavar=("NAME", "URL"),
+                        help="只在目标文件中补充缺失的远程 MCP 服务，不合并模板")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--check", action="store_true", help="只检查模板，不读写用户配置")
     action.add_argument("config", nargs="?", type=Path, help="目标 config.toml 文件路径")
@@ -351,6 +393,8 @@ def main() -> None:
         if args.check:
             _load_template(args.template)
             print(f"Codex template OK: {args.template}")
+        elif args.add_mcp:
+            _add_mcp_server(args.config, *args.add_mcp)
         else:
             _configure(args.config, args.template)
     except (OSError, ValueError) as error:
