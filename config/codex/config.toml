@@ -5,6 +5,8 @@
 # 主模型与推理
 model = "gpt-6.3-astra"
 model_reasoning_effort = "max"  # low / medium / high / xhigh / max / ultra / persistent
+model_context_window = 872000  # 上下文窗口大小，单位为 token
+model_auto_compact_token_limit = 784800  # 自动压缩阈值，按窗口的 90% 设置
 service_tier = "default"         # default / priority / flex，兼容 fast
 
 # 命令权限
@@ -21,7 +23,7 @@ memories = true  # 记忆功能
 
 [agents]
 enabled = true  # 启用子代理
-max_concurrent_threads_per_session = 6  # 并发子代理上限，不含主代理
+max_concurrent_threads_per_session = 12  # 并发子代理上限，不含主代理
 default_subagent_model = "gpt-6.3-astra"
 default_subagent_reasoning_effort = "high"  # 可选值同主模型推理强度
 interrupt_message = true  # 记录代理被中断的消息

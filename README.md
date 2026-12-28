@@ -461,7 +461,7 @@ CC Switch 需要 glibc 2.35+ 和 WebKitGTK 4.1（如 Ubuntu 22.04+ / Debian 12+�
 ### 自定义 Codex 配置
 
 **新机器的默认值**集中在 [config/codex/config.toml](config/codex/config.toml)。
-按文件里的中文注释修改主模型、推理强度、权限和子代理设置。
+按文件里的中文注释修改主模型、推理强度、上下文窗口、自动压缩阈值、权限和子代理设置。
 运行 `./setup.sh ai-tools` 时，安装器会读取模板，初装会保留注释和排版。
 
 修改后可在仓库根目录检查 TOML 语法、字段名和取值。这条命令只读模板，不安装软件或访问个人配置。
@@ -478,13 +478,16 @@ CC Switch 需要 glibc 2.35+ 和 WebKitGTK 4.1（如 Ubuntu 22.04+ / Debian 12+�
 和模板 `config.toml` 放在同一目录，并与目标配置目录分开。缺少文件时会在安装前退出。
 
 模板支持下表中的设置。布尔值在 TOML 中写成 `true` 或 `false`，对应环境变量使用
-`enabled` 或 `disabled`。并发数使用正整数，模型名不能包含双引号、反斜杠或换行。
+`enabled` 或 `disabled`。上下文窗口和自动压缩阈值以 token 为单位，和并发数一样使用正整数。
+模型名不能包含双引号、反斜杠或换行。
 模型和推理档位的实际可用性以当前客户端和账户为准。
 
 | 模板中的配置项 | 覆盖该项的环境变量 |
 |---|---|
 | `model` | `CODEX_MODEL` |
 | `model_reasoning_effort` | `CODEX_REASONING` |
+| `model_context_window` | `CODEX_CONTEXT_WINDOW` |
+| `model_auto_compact_token_limit` | `CODEX_AUTO_COMPACT_TOKEN_LIMIT` |
 | `service_tier` | `CODEX_SERVICE_TIER` |
 | `approval_policy` | `CODEX_APPROVAL` |
 | `sandbox_mode` | `CODEX_SANDBOX` |

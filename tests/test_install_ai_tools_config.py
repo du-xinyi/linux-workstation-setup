@@ -15,6 +15,8 @@ TEMPLATE = SCRIPTS.parent / "config/codex/config.toml"
 CONFIG_ENV = {
     "CODEX_MODEL": "regression-main",
     "CODEX_REASONING": "high",
+    "CODEX_CONTEXT_WINDOW": "320000",
+    "CODEX_AUTO_COMPACT_TOKEN_LIMIT": "280000",
     "CODEX_SERVICE_TIER": "default",
     "CODEX_APPROVAL": "on-request",
     "CODEX_SANDBOX": "workspace-write",
@@ -59,6 +61,8 @@ class CodexConfigTest(unittest.TestCase):
             data = tomllib.loads(updated)
             self.assertEqual(data["model"], "regression-main")
             self.assertEqual(data["model_reasoning_effort"], "high")
+            self.assertEqual(data["model_context_window"], 320000)
+            self.assertEqual(data["model_auto_compact_token_limit"], 280000)
             self.assertEqual(data["service_tier"], "default")
             self.assertEqual(data["approval_policy"], "on-request")
             self.assertEqual(data["sandbox_mode"], "workspace-write")
@@ -139,6 +143,8 @@ extract_model = "custom-extract"
     def test_template_fills_gaps_on_reinstall(self) -> None:
         """新模板只补缺失值。已有值、旧键和显式覆盖分别走对应的优先级。"""
         template = """model = "template-model"
+model_context_window = 400000
+model_auto_compact_token_limit = 360000
 service_tier = "flex"
 [features]
 memories = false
@@ -148,6 +154,7 @@ max_concurrent_threads_per_session = 5
 default_subagent_model = "template-subagent"
 """
         original = """model = "local-model" # personal
+model_auto_compact_token_limit = 200000
 [features]
 memories = true
 [agents]
@@ -165,6 +172,8 @@ trust_level = "trusted"
             self.assertEqual(result.returncode, 0, result.stderr)
             data = tomllib.loads(config.read_text())
             self.assertEqual(data["model"], "local-model")
+            self.assertEqual(data["model_context_window"], 400000)
+            self.assertEqual(data["model_auto_compact_token_limit"], 200000)
             self.assertEqual(data["service_tier"], "priority")
             self.assertEqual(data["features"], {"memories": True})
             self.assertIs(data["agents"]["enabled"], False)
@@ -182,6 +191,7 @@ trust_level = "trusted"
         """模板拼写、语法和类型错误都要指出来源，不能改写已有配置。"""
         for invalid in (
             'model = [', 'model = ""', 'model_reasoning_effort = "bogus"',
+            'model_context_window = "872000"', 'model_auto_compact_token_limit = 0',
             'service_tier = "ultrafast"', 'features.memories = "false"',
             'agents.max_concurrent_threads_per_session = true',
             'agents.max_concurrent_threads_per_session = 0', 'agents.enabeld = true',
@@ -366,6 +376,8 @@ interrupt_message = false
             ("CODEX_APPROVAL", "on-request never"),
             ("CODEX_SANDBOX", "read-only workspace-write"),
             ("CODEX_REASONING", "low medium"),
+            ("CODEX_CONTEXT_WINDOW", "872K"),
+            ("CODEX_AUTO_COMPACT_TOKEN_LIMIT", "-1"),
             ("CODEX_SUBAGENT_REASONING", "high xhigh"),
             ("CODEX_SERVICE_TIER", "priority flex"),
             ("CODEX_SERVICE_TIER", "ultrafast"),
@@ -491,6 +503,8 @@ interrupt_message = false
                     self._check_config(f"""# keep-comment
 {q}model{q} = "old-model"
 {q}model_reasoning_effort{q} = "low"
+{q}model_context_window{q} = 128000
+{q}model_auto_compact_token_limit{q} = 100000
 {q}service_tier{q} = "fast"
 {q}approval_policy{q} = "never"
 {q}sandbox_mode{q} = "read-only"

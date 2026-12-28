@@ -29,6 +29,8 @@ _OPTIONS = {
     "": {
         "model": ("CODEX_MODEL", str),
         "model_reasoning_effort": ("CODEX_REASONING", _REASONING),
+        "model_context_window": ("CODEX_CONTEXT_WINDOW", int),
+        "model_auto_compact_token_limit": ("CODEX_AUTO_COMPACT_TOKEN_LIMIT", int),
         "service_tier": ("CODEX_SERVICE_TIER", ("default", "priority", "flex", "fast")),
         "approval_policy": ("CODEX_APPROVAL", ("on-request", "never")),
         "sandbox_mode": ("CODEX_SANDBOX", ("read-only", "workspace-write", "danger-full-access")),
