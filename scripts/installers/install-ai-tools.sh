@@ -174,27 +174,67 @@ configure_codex_mcp() {
         || codex mcp add playwright -- npx -y "$MCP_PLAYWRIGHT_SPEC"
 }
 
-# 从仓库模板安装全局协作规范；默认遵循 CODEX_HOME，并保留已有文件。
-install_codex_agent_instructions() {
+# 从仓库模板安装 Codex 全局规则，保留已有文件和链接
+install_codex_agent_instructions() (
     local source="$ROOT_DIR/config/codex/AGENTS.md"
     local target="${1:-${CODEX_HOME:-$HOME/.codex}/AGENTS.md}"
+    local tmp
 
-    if [ ! -f "$source" ]; then
+    if [[ -z "$ROOT_DIR" || ! -f "$source" ]]; then
         echo "Repository AGENTS.md template not found; skipping: $source" >&2
         return 0
     fi
 
     if [ -e "$target" ] || [ -L "$target" ]; then
-        if cmp -s -- "$source" "$target"; then
+        if [[ ! -f "$target" || ! -r "$target" ]]; then
+            echo "Keeping unusable Codex instructions path: $target" >&2
+        elif cmp -s -- "$source" "$target"; then
             echo "Codex instructions already up to date: $target"
         else
             echo "Codex instructions differ from the repository template; keeping existing: $target"
             printf 'Compare with: diff -u -- %q %q\n' "$target" "$source"
         fi
     else
-        mkdir -p "$(dirname "$target")"
-        cp -- "$source" "$target"
+        mkdir -p -- "$(dirname -- "$target")" || return 1
+        # 先写完整再发布，避免重试时保留半份规则，也不覆盖并发创建的文件
+        tmp="$(mktemp -- "$target.tmp.XXXXXX")" || return 1
+        trap 'rm -- "$tmp"' EXIT
+        cp -- "$source" "$tmp" || return 1
+        ln -T -- "$tmp" "$target" || return 1
         echo "Codex instructions installed: $target"
+    fi
+)
+
+# 链接指向本机主文件，避免仓库切换分支或移动位置影响两端规则
+install_agent_instructions() {
+    local primary="${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
+    local directory="${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
+    local target="$directory/AGENTS.md"
+
+    # 相对 CODEX_HOME 以调用目录为基准，不能从软链接所在目录解析
+    [[ "$primary" == /* ]] || primary="$PWD/$primary"
+    install_codex_agent_instructions "$primary" || return 1
+    if [[ ! -f "$primary" || ! -r "$primary" ]]; then
+        echo "No readable Codex instructions at $primary; skipping OpenCode link." >&2
+        return 0
+    fi
+
+    if [[ -L "$target" ]]; then
+        if [[ "$target" -ef "$primary" ]]; then
+            echo "OpenCode already shares Codex instructions: $target"
+        else
+            printf 'Keeping existing OpenCode link: %s -> %s (expected %s)\n' \
+                "$target" "$(readlink -- "$target")" "$primary" >&2
+        fi
+    elif [[ -e "$target" ]]; then
+        echo "Keeping existing OpenCode instructions without replacing them: $target" >&2
+        if [[ -f "$target" ]] && ! cmp -s -- "$primary" "$target"; then
+            printf 'Compare with: diff -u -- %q %q\n' "$target" "$primary" >&2
+        fi
+    else
+        mkdir -p -- "$directory" || return 1
+        ln -sT -- "$primary" "$target" || return 1
+        printf 'OpenCode instructions linked: %s -> %s\n' "$target" "$primary"
     fi
 }
 
@@ -265,9 +305,9 @@ print_step 5 "Installing OpenCode"
 install_opencode
 
 # 注册 MCP 也会写 config.toml，先合并基础配置并备份原文件。
-print_step 6 "Configuring Codex"
+print_step 6 "Configuring Codex and shared OpenCode instructions"
 configure_codex_base
-install_codex_agent_instructions
+install_agent_instructions
 
 # Context7 与 Playwright 均无需凭据
 print_step 7 "Installing MCP servers: Context7 / Playwright"

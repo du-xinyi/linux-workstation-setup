@@ -9,7 +9,7 @@
 ├── config/
 │   └── codex/
 │       ├── config.toml            # Codex 个人设置模板
-│       └── AGENTS.md              # Codex 全局工作规范模板
+│       └── AGENTS.md              # Codex 和 OpenCode 共用的全局工作规范模板
 ├── scripts/                       # 自定义安装与配置脚本
 │   ├── installers/               # 各组件安装入口
 │   │   ├── install-ai-tools.sh
@@ -433,7 +433,7 @@ Node.js/npm 脚本会通过 NodeSource 源安装 Node.js 与 npm，并全局安�
 项目中使用仍应执行 `npm install <包名>` 加入依赖。
 
 AI 工具由独立的 `ai-tools` 组件安装，需先装好 `npm` 组件。脚本依次安装基础依赖、
-Codex/ast-grep、Claude Code 和 OpenCode，再配置 Codex、注册 MCP、安装 CC Switch 并验证环境。
+Codex/ast-grep、Claude Code 和 OpenCode，再配置 Codex 和两端共享的工作规范、注册 MCP、安装 CC Switch 并验证环境。
 `@openai/codex@latest` 与 `@ast-grep/cli@latest` 由 npm 全局安装
 （`@ast-grep/cli` 提供 `ast-grep` 命令；脚本会删除其已弃用的 `sg` 别名，避免遮蔽系统的 `/usr/bin/sg`），OpenCode 由官方安装脚本
 `https://opencode.ai/v2/install` 安装到 `~/.opencode/bin`，PATH 由本脚本写入登录 Shell 的配置文件。
@@ -520,10 +520,17 @@ CODEX_APPROVAL=on-request CODEX_SANDBOX=workspace-write ./setup.sh ai-tools
 有变化时先写临时文件，将已有配置依次备份为 `config.toml.bak`、`config.toml.bak.1` 等，
 再原子替换原文件。校验、写入或备份失败时停止，保留原文件。
 
-全局工作规范（含多 Agent 协作与权限边界）保存在仓库的 `config/codex/AGENTS.md`。`ai-tools` 配置 Codex 时，
-会在目标不存在时将模板复制到 `${CODEX_HOME:-$HOME/.codex}/AGENTS.md`；已有文件内容相同则跳过，
-内容不同时保留原文件并输出 `diff -u` 比较命令，不自动覆盖用户定制内容。
-项目专属约束可放在各项目的 `AGENTS.md` 中。
+### Codex 与 OpenCode 共用全局工作规范
+
+`ai-tools` 使用 [config/codex/AGENTS.md](config/codex/AGENTS.md) 作为安装模板。
+两端共用本机文件中的 Git 授权、验证和协作规则，各自的模型及权限配置仍由各工具管理。
+
+- Codex 主文件默认为 `~/.codex/AGENTS.md`，设置 `CODEX_HOME` 后使用该目录。首次安装复制模板，已有文件保留，内容不同时提示用 `diff -u` 比较。
+- OpenCode 默认在 `~/.config/opencode/AGENTS.md` 创建指向主文件的软链接。设置 `OPENCODE_CONFIG_DIR` 时优先使用该目录，否则使用 `${XDG_CONFIG_HOME:-$HOME/.config}/opencode`。
+- 重跑时保留正确的链接。已有独立文件、指向其他位置的链接或失效链接时，安装器保留原路径并提示核对，不自动接管。没有可读的 Codex 主文件时跳过链接。
+
+修改本机规则时编辑 Codex 主文件。更新仓库模板后，已安装的机器需比较并合入需要的改动。
+切换 `CODEX_HOME` 后请核对链接目标。Codex 的 `AGENTS.override.md` 可覆盖其默认规则，项目级约束仍放在各项目的 `AGENTS.md` 中。
 
 ## 维护约定
 
